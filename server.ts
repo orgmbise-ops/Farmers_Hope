@@ -1429,10 +1429,11 @@ export async function createApp(options: CreateAppOptions = {}) {
       }
     }
 
+    const serialNum = input.serial_number || workspace.device.serial_number || "LOCAL-PROBE";
     const nowIso = input.recorded_at || new Date().toISOString();
     const record: TelemetryRecord = {
       id: `tel-${crypto.randomUUID().slice(0, 8)}`,
-      serial_number: input.serial_number || workspace.device.serial_number || "LOCAL-PROBE",
+      serial_number: serialNum,
       soilMoisture,
       ph,
       ec,
@@ -1449,10 +1450,12 @@ export async function createApp(options: CreateAppOptions = {}) {
     };
 
     workspace.telemetryHistory.push(record);
+    workspace.telemetryHistory.sort((a, b) => a.recorded_at.localeCompare(b.recorded_at));
     if (workspace.telemetryHistory.length > 60) {
       workspace.telemetryHistory = workspace.telemetryHistory.slice(-60);
     }
-    workspace.device.last_updated = nowIso;
+    const newest = workspace.telemetryHistory[workspace.telemetryHistory.length - 1];
+    workspace.device.last_updated = newest?.recorded_at || nowIso;
 
     if (input.source === "BLE" || input.source === "MQTT" || input.source === "HTTP" || input.source === "SUPABASE") {
       workspace.activeTransport = input.source;
@@ -1468,6 +1471,44 @@ export async function createApp(options: CreateAppOptions = {}) {
     }
 
     return record;
+  };
+
+  const ingestSupabaseInboundIfNew = (
+    workspace: UserWorkspace,
+    workspaceKey: string,
+    payload: InboundTelemetryPayload,
+    user: SessionUser
+  ): boolean => {
+    const normalizedMoisture = Math.max(0, Math.min(100, Number(payload.soilMoisture.toFixed(1))));
+    const alreadyExists = workspace.telemetryHistory.some(
+      (r) =>
+        r.recorded_at === payload.recorded_at &&
+        Math.abs(Number(r.soilMoisture) - normalizedMoisture) < 0.05 &&
+        r.serial_number === payload.serial_number
+    );
+    if (alreadyExists) {
+      return false;
+    }
+    ingestUnifiedTelemetry(
+      workspace,
+      workspaceKey,
+      {
+        soilMoisture: payload.soilMoisture,
+        ph: payload.ph,
+        ec: payload.ec,
+        temperature: payload.temperature,
+        airTemperature: payload.airTemperature,
+        humidity: payload.humidity,
+        nitrogen: payload.nitrogen ?? undefined,
+        phosphorus: payload.phosphorus ?? undefined,
+        potassium: payload.potassium ?? undefined,
+        serial_number: payload.serial_number,
+        recorded_at: payload.recorded_at,
+        source: "SUPABASE",
+      },
+      { userId: user.id, isGuest: user.isGuest, skipSupabaseTelemetryMirror: true }
+    );
+    return true;
   };
 
   const disconnectMqttBridge = (workspaceKey: string) => {
@@ -2203,15 +2244,50 @@ export async function createApp(options: CreateAppOptions = {}) {
   // --- Farm State & Telemetry (Strictly Scoped Per User / Guest Session) ---
   app.get("/api/farm/state", requireAuth, async (req, res) => {
     const authReq = req as AuthedRequest;
+    const rawToken = authReq.authToken || "";
+    const tokenForSb =
+      authReq.authUser
+        ? userSupabaseTokens.get(authReq.authUser.id) ||
+          (!rawToken.startsWith("ssg.") && !rawToken.startsWith("ssl.") ? rawToken : undefined)
+        : undefined;
     if (
       authReq.authUser &&
       !authReq.authUser.isGuest &&
       supabaseBridge.isConfigured() &&
       !hydratedUsers.has(authReq.authUser.id)
     ) {
-      await hydrateWorkspaceFromSupabase(authReq.authUser, { forceRefresh: true });
+      await hydrateWorkspaceFromSupabase(authReq.authUser, {
+        forceRefresh: true,
+        accessToken: tokenForSb,
+      });
     }
-    const { workspace, workspaceKey } = getWorkspaceContext(req);
+    const { workspace, workspaceKey, user } = getWorkspaceContext(req);
+    if (
+      isServerless &&
+      !user.isGuest &&
+      workspace.device.is_claimed &&
+      workspace.device.serial_number &&
+      supabaseBridge.isConfigured()
+    ) {
+      await supabaseBridge.pullLatestSnapshot(
+        workspace.device.serial_number,
+        {
+          onInboundTelemetry: (payload) => ingestSupabaseInboundIfNew(workspace, workspaceKey, payload, user),
+          onInboundPumpCommand: (pumpReq) => {
+            const nextEnabled = pumpReq === "START";
+            if (nextEnabled !== workspace.device.water_pump_enabled || workspace.device.pump_req !== pumpReq) {
+              syncPumpAndWatering(workspace, workspaceKey, nextEnabled, {
+                reason: "SUPABASE_STATE_POLL",
+                userId: user.id,
+                isGuest: user.isGuest,
+                skipSupabaseMirror: true,
+              });
+            }
+          },
+        },
+        { forcePull: true, userAccessToken: tokenForSb, limit: 25 }
+      );
+    }
     res.json({
       device: workspace.device,
       mqtt: getMqttPublicStatus(workspaceKey, workspace),
@@ -2228,8 +2304,50 @@ export async function createApp(options: CreateAppOptions = {}) {
     });
   });
 
-  app.get("/api/telemetry/live", requireAuth, (req, res) => {
-    const { workspace, workspaceKey } = getWorkspaceContext(req);
+  app.get("/api/telemetry/live", requireAuth, async (req, res) => {
+    const authReq = req as AuthedRequest;
+    const rawToken = authReq.authToken || "";
+    if (
+      authReq.authUser &&
+      !authReq.authUser.isGuest &&
+      supabaseBridge.isConfigured() &&
+      !hydratedUsers.has(authReq.authUser.id)
+    ) {
+      const tokenForSb =
+        userSupabaseTokens.get(authReq.authUser.id) ||
+        (!rawToken.startsWith("ssg.") && !rawToken.startsWith("ssl.") ? rawToken : undefined);
+      await hydrateWorkspaceFromSupabase(authReq.authUser, {
+        forceRefresh: true,
+        accessToken: tokenForSb,
+      });
+    }
+
+    const { workspace, workspaceKey, user } = getWorkspaceContext(req);
+    if (!user.isGuest && workspace.device.is_claimed && workspace.device.serial_number && supabaseBridge.isConfigured()) {
+      const userAccessToken =
+        userSupabaseTokens.get(user.id) ||
+        (!rawToken.startsWith("ssg.") && !rawToken.startsWith("ssl.") ? rawToken : undefined);
+      await supabaseBridge.pullLatestSnapshot(
+        workspace.device.serial_number,
+        {
+          onInboundTelemetry: (payload) => ingestSupabaseInboundIfNew(workspace, workspaceKey, payload, user),
+          onInboundPumpCommand: (pumpReq) => {
+            const nextEnabled = pumpReq === "START";
+            if (nextEnabled !== workspace.device.water_pump_enabled || workspace.device.pump_req !== pumpReq) {
+              syncPumpAndWatering(workspace, workspaceKey, nextEnabled, {
+                reason: "SUPABASE_LIVE_POLL",
+                userId: user.id,
+                isGuest: user.isGuest,
+                skipSupabaseMirror: true,
+              });
+              if (!user.isGuest) saveState(state);
+            }
+          },
+        },
+        { forcePull: isServerless, userAccessToken, limit: 25 }
+      );
+    }
+
     res.json({
       device: workspace.device,
       mqtt: getMqttPublicStatus(workspaceKey, workspace),
@@ -2240,6 +2358,23 @@ export async function createApp(options: CreateAppOptions = {}) {
   });
 
   app.post("/api/sync/supabase", requireAuth, async (req, res) => {
+    const authReq = req as AuthedRequest;
+    const rawToken = authReq.authToken || "";
+    if (
+      authReq.authUser &&
+      !authReq.authUser.isGuest &&
+      supabaseBridge.isConfigured() &&
+      !hydratedUsers.has(authReq.authUser.id)
+    ) {
+      const tokenForSb =
+        userSupabaseTokens.get(authReq.authUser.id) ||
+        (!rawToken.startsWith("ssg.") && !rawToken.startsWith("ssl.") ? rawToken : undefined);
+      await hydrateWorkspaceFromSupabase(authReq.authUser, {
+        forceRefresh: true,
+        accessToken: tokenForSb,
+      });
+    }
+
     const { workspace, workspaceKey, user } = getWorkspaceContext(req);
     if (!workspace.device.is_claimed || !workspace.device.serial_number) {
       return res.json({
@@ -2252,47 +2387,34 @@ export async function createApp(options: CreateAppOptions = {}) {
       });
     }
 
-    const userAccessToken = userSupabaseTokens.get(user.id);
-    const pulled = await supabaseBridge.pullLatestSnapshot(workspace.device.serial_number, {
-      onInboundTelemetry: (payload) => {
-        ingestUnifiedTelemetry(
-          workspace,
-          workspaceKey,
-          {
-            soilMoisture: payload.soilMoisture,
-            ph: payload.ph,
-            ec: payload.ec,
-            temperature: payload.temperature,
-            airTemperature: payload.airTemperature,
-            humidity: payload.humidity,
-            nitrogen: payload.nitrogen ?? undefined,
-            phosphorus: payload.phosphorus ?? undefined,
-            potassium: payload.potassium ?? undefined,
-            serial_number: payload.serial_number,
-            recorded_at: payload.recorded_at,
-            source: "SUPABASE",
-          },
-          { userId: user.id, isGuest: user.isGuest, skipSupabaseTelemetryMirror: true }
-        );
+    const userAccessToken =
+      userSupabaseTokens.get(user.id) ||
+      (!rawToken.startsWith("ssg.") && !rawToken.startsWith("ssl.") ? rawToken : undefined);
+    const pulled = await supabaseBridge.pullLatestSnapshot(
+      workspace.device.serial_number,
+      {
+        onInboundTelemetry: (payload) => ingestSupabaseInboundIfNew(workspace, workspaceKey, payload, user),
+        onInboundPumpCommand: (pumpReq) => {
+          const nextEnabled = pumpReq === "START";
+          if (nextEnabled !== workspace.device.water_pump_enabled || workspace.device.pump_req !== pumpReq) {
+            syncPumpAndWatering(workspace, workspaceKey, nextEnabled, {
+              reason: "SUPABASE_MANUAL_SYNC",
+              userId: user.id,
+              isGuest: user.isGuest,
+              skipSupabaseMirror: true,
+            });
+            if (!user.isGuest) saveState(state);
+          }
+        },
       },
-      onInboundPumpCommand: (pumpReq) => {
-        const nextEnabled = pumpReq === "START";
-        if (nextEnabled !== workspace.device.water_pump_enabled || workspace.device.pump_req !== pumpReq) {
-          syncPumpAndWatering(workspace, workspaceKey, nextEnabled, {
-            reason: "SUPABASE_MANUAL_SYNC",
-            userId: user.id,
-            isGuest: user.isGuest,
-            skipSupabaseMirror: true,
-          });
-          if (!user.isGuest) saveState(state);
-        }
-      },
-    }, { userAccessToken });
+      { forcePull: true, userAccessToken, limit: 40 }
+    );
     if (!user.isGuest) {
       await supabaseBridge.mirrorDeviceAndPump(workspace.device, user.id, userAccessToken);
     }
     return res.json({
-      ok: true,
+      ok: !pulled.error,
+      ...(pulled.error ? { error: pulled.error } : {}),
       pulledTelemetry: pulled.pulledTelemetry,
       sync: getSyncPublicStatus(workspaceKey, workspace),
       device: workspace.device,
@@ -2439,30 +2561,14 @@ export async function createApp(options: CreateAppOptions = {}) {
     if (!user.isGuest) {
       if (supabaseBridge.isConfigured()) {
         await supabaseBridge.mirrorDeviceAndPump(workspace.device, user.id, userAccessToken);
-        await supabaseBridge.pullLatestSnapshot(cleanSerial, {
-          onInboundTelemetry: (payload) => {
-            ingestUnifiedTelemetry(
-              workspace,
-              workspaceKey,
-              {
-                soilMoisture: payload.soilMoisture,
-                ph: payload.ph,
-                ec: payload.ec,
-                temperature: payload.temperature,
-                airTemperature: payload.airTemperature,
-                humidity: payload.humidity,
-                nitrogen: payload.nitrogen ?? undefined,
-                phosphorus: payload.phosphorus ?? undefined,
-                potassium: payload.potassium ?? undefined,
-                serial_number: payload.serial_number,
-                recorded_at: payload.recorded_at,
-                source: "SUPABASE",
-              },
-              { userId: user.id, isGuest: false, skipSupabaseTelemetryMirror: true }
-            );
+        await supabaseBridge.pullLatestSnapshot(
+          cleanSerial,
+          {
+            onInboundTelemetry: (payload) => ingestSupabaseInboundIfNew(workspace, workspaceKey, payload, user),
+            onInboundPumpCommand: () => {},
           },
-          onInboundPumpCommand: () => {},
-        }, { userAccessToken, limit: 40 }).catch(() => {});
+          { forcePull: true, userAccessToken, limit: 40 }
+        ).catch(() => {});
       }
       saveState(state);
     }
@@ -2499,7 +2605,9 @@ export async function createApp(options: CreateAppOptions = {}) {
     });
   });
 
-  app.post("/api/device/mode", requireAuth, (req, res) => {
+  app.post("/api/device/mode", requireAuth, async (req, res) => {
+    const authReq = req as AuthedRequest;
+    const rawToken = authReq.authToken || "";
     const { mode } = req.body ?? {};
     const { workspace, workspaceKey, user } = getWorkspaceContext(req);
     if (mode !== "AUTO" && mode !== "MANUAL") {
@@ -2513,13 +2621,22 @@ export async function createApp(options: CreateAppOptions = {}) {
       mode,
       serial: workspace.device.serial_number,
     });
-    if (!user.isGuest && workspace.device.is_claimed && workspace.device.serial_number) {
-      void supabaseBridge.mirrorDeviceAndPump(workspace.device, user.id, userSupabaseTokens.get(user.id));
+    if (!user.isGuest && workspace.device.is_claimed && workspace.device.serial_number && supabaseBridge.isConfigured()) {
+      const userAccessToken =
+        userSupabaseTokens.get(user.id) ||
+        (!rawToken.startsWith("ssg.") && !rawToken.startsWith("ssl.") ? rawToken : undefined);
+      if (isServerless) {
+        await supabaseBridge.mirrorDeviceAndPump(workspace.device, user.id, userAccessToken);
+      } else {
+        void supabaseBridge.mirrorDeviceAndPump(workspace.device, user.id, userAccessToken);
+      }
     }
     return res.json({ device: workspace.device, sync: getSyncPublicStatus(workspaceKey, workspace) });
   });
 
-  app.post("/api/device/pump", requireAuth, (req, res) => {
+  app.post("/api/device/pump", requireAuth, async (req, res) => {
+    const authReq = req as AuthedRequest;
+    const rawToken = authReq.authToken || "";
     const { enabled, synced_from_offline = false } = req.body ?? {};
     const { workspace, workspaceKey, user } = getWorkspaceContext(req);
     if (typeof enabled !== "boolean") {
@@ -2531,8 +2648,25 @@ export async function createApp(options: CreateAppOptions = {}) {
       syncedFromOffline: Boolean(synced_from_offline),
       userId: user.id,
       isGuest: user.isGuest,
+      skipSupabaseMirror: isServerless,
     });
     if (!user.isGuest) saveState(state);
+
+    if (
+      isServerless &&
+      !user.isGuest &&
+      workspace.device.is_claimed &&
+      workspace.device.serial_number &&
+      supabaseBridge.isConfigured()
+    ) {
+      const userAccessToken =
+        userSupabaseTokens.get(user.id) ||
+        (!rawToken.startsWith("ssg.") && !rawToken.startsWith("ssl.") ? rawToken : undefined);
+      await supabaseBridge.mirrorDeviceAndPump(workspace.device, user.id, userAccessToken);
+      if (createdEvent) {
+        await supabaseBridge.mirrorWateringEvent(createdEvent, user.id, userAccessToken);
+      }
+    }
 
     return res.json({
       device: workspace.device,
@@ -2598,7 +2732,7 @@ export async function createApp(options: CreateAppOptions = {}) {
     const cleanSerial = String(serial).trim().toUpperCase();
     const targets = listAllWorkspacesWithSerial(cleanSerial);
     let lastRecord: TelemetryRecord | null = null;
-    let firstTarget: { workspace: UserWorkspace; workspaceKey: string } | null = null;
+    let firstTarget: { workspace: UserWorkspace; workspaceKey: string; userId?: string; isGuest: boolean } | null = null;
 
     for (const target of targets) {
       if (!firstTarget) firstTarget = target;
@@ -2621,7 +2755,7 @@ export async function createApp(options: CreateAppOptions = {}) {
         {
           userId: target.userId,
           isGuest: target.isGuest,
-          skipSupabaseTelemetryMirror: target.isGuest || target !== targets[0],
+          skipSupabaseTelemetryMirror: isServerless || target.isGuest || target !== targets[0],
         }
       );
     }
@@ -2645,14 +2779,40 @@ export async function createApp(options: CreateAppOptions = {}) {
         source: "HTTP",
         recorded_at: nowIso,
       };
-      void supabaseBridge.mirrorTelemetry(lastRecord);
+    }
+
+    if (lastRecord && supabaseBridge.isConfigured()) {
+      const mirrorUserId = firstTarget && !firstTarget.isGuest ? firstTarget.userId : undefined;
+      const mirrorToken = mirrorUserId ? userSupabaseTokens.get(mirrorUserId) : undefined;
+      if (isServerless) {
+        await supabaseBridge.mirrorTelemetry(lastRecord, mirrorUserId, mirrorToken);
+      } else if (targets.length === 0) {
+        void supabaseBridge.mirrorTelemetry(lastRecord);
+      }
+    }
+
+    let resolvedPumpReq: "START" | "STOP" | "IDLE" = firstTarget?.workspace.device.pump_req ?? "STOP";
+    let resolvedPumpEnabled = firstTarget?.workspace.device.water_pump_enabled ?? false;
+    if (isServerless && supabaseBridge.isConfigured() && targets.length === 0) {
+      const snap = await supabaseBridge.pullLatestSnapshot(
+        cleanSerial,
+        {
+          onInboundTelemetry: () => false,
+          onInboundPumpCommand: () => {},
+        },
+        { forcePull: true, limit: 1 }
+      );
+      if (snap.pumpReq === "START" || snap.pumpReq === "STOP") {
+        resolvedPumpReq = snap.pumpReq;
+        resolvedPumpEnabled = snap.pumpReq === "START";
+      }
     }
 
     return res.json({
       ok: true,
       record_id: lastRecord?.id,
-      pump_req: firstTarget?.workspace.device.pump_req ?? "STOP",
-      water_pump_enabled: firstTarget?.workspace.device.water_pump_enabled ?? false,
+      pump_req: resolvedPumpReq,
+      water_pump_enabled: resolvedPumpEnabled,
       mode: firstTarget?.workspace.device.mode ?? "AUTO",
       sync: getSyncPublicStatus(firstTarget?.workspaceKey, firstTarget?.workspace),
     });
@@ -2670,58 +2830,62 @@ export async function createApp(options: CreateAppOptions = {}) {
     const cleanSerial = String(serial).trim().toUpperCase();
     const targets = listAllWorkspacesWithSerial(cleanSerial);
     const primaryTarget = targets[0];
+    let pulledPumpReq: string | null = null;
 
-    if (supabaseBridge.isConfigured() && targets.length > 0) {
-      await supabaseBridge.pullLatestSnapshot(cleanSerial, {
-        onInboundTelemetry: (payload) => {
-          for (const target of targets) {
-            ingestUnifiedTelemetry(
-              target.workspace,
-              target.workspaceKey,
-              {
-                soilMoisture: payload.soilMoisture,
-                ph: payload.ph,
-                ec: payload.ec,
-                temperature: payload.temperature,
-                humidity: payload.humidity,
-                nitrogen: payload.nitrogen ?? undefined,
-                phosphorus: payload.phosphorus ?? undefined,
-                potassium: payload.potassium ?? undefined,
-                serial_number: payload.serial_number,
-                recorded_at: payload.recorded_at,
-                source: "SUPABASE",
-              },
-              { userId: target.userId, isGuest: target.isGuest, skipSupabaseTelemetryMirror: true }
-            );
-          }
-        },
-        onInboundPumpCommand: (pumpReq) => {
-          const nextEnabled = pumpReq === "START";
-          for (const target of targets) {
-            if (nextEnabled !== target.workspace.device.water_pump_enabled || target.workspace.device.pump_req !== pumpReq) {
-              syncPumpAndWatering(target.workspace, target.workspaceKey, nextEnabled, {
-                reason: "SUPABASE_POLL_COMMAND",
-                userId: target.userId,
+    if (supabaseBridge.isConfigured()) {
+      const snap = await supabaseBridge.pullLatestSnapshot(
+        cleanSerial,
+        {
+          onInboundTelemetry: (payload) => {
+            for (const target of targets) {
+              ingestSupabaseInboundIfNew(target.workspace, target.workspaceKey, payload, {
+                id: target.userId || "esp32",
+                name: "",
+                email: "",
+                phone: "",
+                region: "",
                 isGuest: target.isGuest,
-                skipSupabaseMirror: true,
               });
-              if (!target.isGuest) saveState(state);
             }
-          }
+          },
+          onInboundPumpCommand: (pumpReq) => {
+            const nextEnabled = pumpReq === "START";
+            for (const target of targets) {
+              if (nextEnabled !== target.workspace.device.water_pump_enabled || target.workspace.device.pump_req !== pumpReq) {
+                syncPumpAndWatering(target.workspace, target.workspaceKey, nextEnabled, {
+                  reason: "SUPABASE_POLL_COMMAND",
+                  userId: target.userId,
+                  isGuest: target.isGuest,
+                  skipSupabaseMirror: true,
+                });
+                if (!target.isGuest) saveState(state);
+              }
+            }
+          },
         },
-      });
+        { forcePull: isServerless, limit: 10 }
+      );
+      pulledPumpReq = snap.pumpReq;
     }
+
+    const resolvedPumpReq =
+      primaryTarget?.workspace.device.pump_req ??
+      (pulledPumpReq === "START" || pulledPumpReq === "STOP" ? pulledPumpReq : "STOP");
+    const resolvedPumpEnabled = primaryTarget
+      ? primaryTarget.workspace.device.water_pump_enabled
+      : resolvedPumpReq === "START";
 
     return res.json({
       serial_number: cleanSerial,
-      pump_req: primaryTarget?.workspace.device.pump_req ?? "STOP",
-      water_pump_enabled: primaryTarget?.workspace.device.water_pump_enabled ?? false,
+      pump_req: resolvedPumpReq,
+      water_pump_enabled: resolvedPumpEnabled,
       mode: primaryTarget?.workspace.device.mode ?? "AUTO",
       last_updated: primaryTarget?.workspace.device.last_updated ?? new Date().toISOString(),
     });
   });
 
-  app.post("/api/telemetry", requireAuth, (req, res) => {
+  app.post("/api/telemetry", requireAuth, async (req, res) => {
+    const authReq = req as AuthedRequest;
     const body = req.body ?? {};
     const { workspace, workspaceKey, user } = getWorkspaceContext(req);
     const soilMoisture = Number(body.soilMoisture);
@@ -2748,6 +2912,7 @@ export async function createApp(options: CreateAppOptions = {}) {
         ? body.source
         : "LIVE";
 
+    const skipSupabaseMirror = Boolean(user.isGuest || !workspace.device.is_claimed);
     const record = ingestUnifiedTelemetry(
       workspace,
       workspaceKey,
@@ -2767,9 +2932,17 @@ export async function createApp(options: CreateAppOptions = {}) {
       {
         userId: user.id,
         isGuest: user.isGuest,
-        skipSupabaseTelemetryMirror: Boolean(user.isGuest || !workspace.device.is_claimed),
+        skipSupabaseTelemetryMirror: isServerless ? true : skipSupabaseMirror,
       }
     );
+
+    if (isServerless && !skipSupabaseMirror && supabaseBridge.isConfigured()) {
+      const rawToken = authReq.authToken || "";
+      const userAccessToken =
+        userSupabaseTokens.get(user.id) ||
+        (!rawToken.startsWith("ssg.") && !rawToken.startsWith("ssl.") ? rawToken : undefined);
+      await supabaseBridge.mirrorTelemetry(record, user.id, userAccessToken);
+    }
 
     return res.json({
       record,

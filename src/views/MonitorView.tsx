@@ -102,6 +102,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
   const [syncBusy, setSyncBusy] = useState(false);
   const [httpTestBusy, setHttpTestBusy] = useState(false);
   const [syncNotice, setSyncNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pollNotice, setPollNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [copiedHttpUrl, setCopiedHttpUrl] = useState(false);
   const [mqttBrokerUrl, setMqttBrokerUrl] = useState(mqtt.broker_url);
   const [mqttTelemetryTopic, setMqttTelemetryTopic] = useState(mqtt.telemetry_topic);
@@ -284,6 +285,16 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
           ? `Imeunganishwa na ${result.deviceName} kupitia Bluetooth BLE.`
           : `Connected to ${result.deviceName} via Bluetooth BLE.`
       );
+    } else if (device.is_claimed) {
+      const syncRes = await onSyncSupabase();
+      setBleStatus(
+        result.fallbackReason ||
+          (syncRes.ok
+            ? lang === 'sw'
+              ? 'Bluetooth haipatikani; imevuta kipimo cha hivi karibuni kutoka Cloud/Supabase.'
+              : 'BLE unavailable; synced latest reading from Cloud/Supabase.'
+            : syncRes.error || 'BLE unavailable.')
+      );
     } else {
       const baseMoisture = latest?.soilMoisture ?? 45;
       const basePh = latest?.ph ?? 6.5;
@@ -298,53 +309,112 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
         temperature: Number((baseTemp + (Math.random() * 0.8 - 0.4)).toFixed(1)),
         airTemperature: Number((baseAirTemp + (Math.random() * 0.8 - 0.4)).toFixed(1)),
         humidity: Math.round(baseHumidity + (Math.random() * 4 - 2)),
-        source: 'LIVE',
+        source: 'SIMULATED',
       });
-      setBleStatus(result.fallbackReason || 'Cloud Telemetry active.');
+      setBleStatus(result.fallbackReason || 'Demo telemetry updated.');
     }
     setBleScanning(false);
   };
 
   const handleSimulatedReading = async (preset?: 'dry' | 'optimal') => {
     setSubmitting(true);
-    if (preset === 'dry') {
-      await onRecordTelemetry({
-        soilMoisture: 19.5,
-        ph: 5.3,
-        ec: 1120,
-        temperature: 31.2,
-        airTemperature: 33.4,
-        humidity: 41,
-        source: 'SIMULATED',
-      });
-    } else if (preset === 'optimal') {
-      await onRecordTelemetry({
-        soilMoisture: 56.0,
-        ph: 6.5,
-        ec: 1480,
-        temperature: 25.6,
-        airTemperature: 26.8,
-        humidity: 58,
-        source: 'SIMULATED',
-      });
-    } else {
-      const baseMoisture = latest?.soilMoisture ?? 45;
-      const basePh = latest?.ph ?? 6.5;
-      const baseEc = latest?.ec ?? 1400;
-      const baseTemp = latest?.temperature ?? 26.0;
-      const baseAirTemp = latest?.airTemperature ?? baseTemp;
-      const baseHumidity = latest?.humidity ?? 56;
-      await onRecordTelemetry({
-        soilMoisture: Number(Math.max(12, Math.min(85, baseMoisture + (Math.random() * 6 - 3))).toFixed(1)),
-        ph: Number(Math.max(4.8, Math.min(8.0, basePh + (Math.random() * 0.2 - 0.1))).toFixed(2)),
-        ec: Math.round(Math.max(600, Math.min(2800, baseEc + (Math.random() * 80 - 40)))),
-        temperature: Number((baseTemp + (Math.random() * 1 - 0.5)).toFixed(1)),
-        airTemperature: Number((baseAirTemp + (Math.random() * 1 - 0.5)).toFixed(1)),
-        humidity: Math.round(Math.max(30, Math.min(90, baseHumidity + (Math.random() * 4 - 2)))),
-        source: 'LIVE',
-      });
+    setPollNotice(null);
+    try {
+      if (!preset && device.is_claimed) {
+        const res = await onSyncSupabase();
+        if (!res.ok) {
+          setPollNotice({
+            ok: false,
+            text:
+              res.error ||
+              (lang === 'sw'
+                ? 'Imeshindikana kuvuta kipimo kipya kutoka Supabase/ESP32.'
+                : 'Failed to fetch latest reading from Supabase/ESP32.'),
+          });
+        } else {
+          const pulledCount = res.pulled ?? 0;
+          setPollNotice({
+            ok: true,
+            text:
+              pulledCount > 0
+                ? lang === 'sw'
+                  ? `Vipimo vipya ${pulledCount} vimevutwa kutoka ${device.serial_number} (${new Date().toLocaleTimeString()}).`
+                  : `Fetched ${pulledCount} new reading(s) from ${device.serial_number} at ${new Date().toLocaleTimeString()}.`
+                : lang === 'sw'
+                  ? `Kifaa ${device.serial_number} kimeangaliwa (${new Date().toLocaleTimeString()}): vipimo viko sawa na vya hivi karibuni.`
+                  : `Checked ${device.serial_number} (${new Date().toLocaleTimeString()}): readings are already up to date.`,
+          });
+        }
+        return;
+      }
+
+      if (preset === 'dry') {
+        await onRecordTelemetry({
+          soilMoisture: 19.5,
+          ph: 5.3,
+          ec: 1120,
+          temperature: 31.2,
+          airTemperature: 33.4,
+          humidity: 41,
+          source: 'SIMULATED',
+        });
+        setPollNotice({
+          ok: true,
+          text:
+            lang === 'sw'
+              ? 'Kipimo cha majaribio ya ukame (19.5%) kimeongezwa.'
+              : 'Dry-soil simulation reading (19.5%) recorded.',
+        });
+      } else if (preset === 'optimal') {
+        await onRecordTelemetry({
+          soilMoisture: 56.0,
+          ph: 6.5,
+          ec: 1480,
+          temperature: 25.6,
+          airTemperature: 26.8,
+          humidity: 58,
+          source: 'SIMULATED',
+        });
+        setPollNotice({
+          ok: true,
+          text:
+            lang === 'sw'
+              ? 'Kipimo cha majaribio ya unyevu bora (56%) kimeongezwa.'
+              : 'Optimal-moisture simulation reading (56%) recorded.',
+        });
+      } else {
+        const baseMoisture = latest?.soilMoisture ?? 45;
+        const basePh = latest?.ph ?? 6.5;
+        const baseEc = latest?.ec ?? 1400;
+        const baseTemp = latest?.temperature ?? 26.0;
+        const baseAirTemp = latest?.airTemperature ?? baseTemp;
+        const baseHumidity = latest?.humidity ?? 56;
+        const nextMoisture = Number(Math.max(12, Math.min(85, baseMoisture + (Math.random() * 6 - 3))).toFixed(1));
+        const nextPh = Number(Math.max(4.8, Math.min(8.0, basePh + (Math.random() * 0.2 - 0.1))).toFixed(2));
+        const nextEc = Math.round(Math.max(600, Math.min(2800, baseEc + (Math.random() * 80 - 40))));
+        const nextTemp = Number((baseTemp + (Math.random() * 1 - 0.5)).toFixed(1));
+        const nextAirTemp = Number((baseAirTemp + (Math.random() * 1 - 0.5)).toFixed(1));
+        const nextHumidity = Math.round(Math.max(30, Math.min(90, baseHumidity + (Math.random() * 4 - 2))));
+        await onRecordTelemetry({
+          soilMoisture: nextMoisture,
+          ph: nextPh,
+          ec: nextEc,
+          temperature: nextTemp,
+          airTemperature: nextAirTemp,
+          humidity: nextHumidity,
+          source: 'SIMULATED',
+        });
+        setPollNotice({
+          ok: true,
+          text:
+            lang === 'sw'
+              ? `Kipimo kipya cha Demo kimevutwa (${nextMoisture}% · pH ${nextPh} · ${new Date().toLocaleTimeString()}). Unganisha ESP32 kwenye Wasifu kupata vipimo halisi.`
+              : `Demo reading fetched (${nextMoisture}% · pH ${nextPh} at ${new Date().toLocaleTimeString()}). Pair an ESP32 in Profile for live hardware telemetry.`,
+        });
+      }
+    } finally {
+      setSubmitting(false);
     }
-    setSubmitting(false);
   };
 
   const handleManualSubmit = async (e: React.FormEvent) => {
@@ -601,7 +671,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
           className="inline-flex items-center gap-2 rounded-full border border-[#DCE4D7] bg-white px-4 py-2.5 text-xs font-semibold text-[#182414] shadow-xs transition-colors hover:border-[#82C841] min-h-[42px] whitespace-nowrap"
         >
           <RefreshCw className={`h-4 w-4 text-[#3C6A22] ${submitting ? 'animate-spin' : ''}`} />
-          <span>{lang === 'sw' ? 'Vuta Kipimo Kipya' : 'Poll Sensor'}</span>
+          <span>{lang === 'sw' ? 'Vuta Kipimo Kipya' : 'Fetch Reading'}</span>
         </button>
 
         <button
@@ -613,6 +683,19 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
           <span>{lang === 'sw' ? 'Rekodi Kipimo' : 'Log Reading'}</span>
         </button>
       </section>
+
+      {pollNotice && (
+        <div
+          className={`flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs font-medium shadow-xs ${
+            pollNotice.ok
+              ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#166534]'
+              : 'border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]'
+          }`}
+        >
+          <RefreshCw className="h-4 w-4 shrink-0" />
+          <span>{pollNotice.text}</span>
+        </div>
+      )}
 
       {/* ESP32 Direct HTTP REST & Supabase Real-Time Sync Panel */}
       {showHttpSupabasePanel && (
@@ -691,23 +774,31 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
                   : `Pass headers or JSON body: serial_number="${device.serial_number}", claim_code="${device.claim_code}".`}
               </p>
 
-              <button
-                type="button"
-                onClick={handleRunEsp32HttpTest}
-                disabled={httpTestBusy}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#24371B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#334B26] min-h-[38px]"
-              >
-                <Send className="h-3.5 w-3.5 text-[#82C841]" />
-                <span>
-                  {httpTestBusy
-                    ? lang === 'sw'
-                      ? 'Inatuma...'
-                      : 'Posting...'
-                    : lang === 'sw'
-                      ? 'Jaribu Tuma Kipimo cha HTTP'
-                      : 'Test ESP32 HTTP Ingest'}
-                </span>
-              </button>
+              {!device.is_claimed ? (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                  {lang === 'sw'
+                    ? 'Unganisha kifaa chako cha ESP32 kwenye Wasifu kwanza ili kutuma vipimo vya HTTP.'
+                    : 'Pair your ESP32 device in Profile first to test direct HTTP ingest.'}
+                </p>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleRunEsp32HttpTest}
+                  disabled={httpTestBusy}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#24371B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#334B26] min-h-[38px]"
+                >
+                  <Send className="h-3.5 w-3.5 text-[#82C841]" />
+                  <span>
+                    {httpTestBusy
+                      ? lang === 'sw'
+                        ? 'Inatuma...'
+                        : 'Posting...'
+                      : lang === 'sw'
+                        ? 'Jaribu Tuma Kipimo cha HTTP'
+                        : 'Test ESP32 HTTP Ingest'}
+                  </span>
+                </button>
+              )}
             </div>
 
             {/* Supabase Bidirectional Sync Status */}
@@ -733,23 +824,33 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
               </p>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={handleTriggerSupabaseSync}
-                  disabled={syncBusy}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-[#82C841] px-4 py-2 text-xs font-bold text-[#13200D] hover:bg-[#72B634] min-h-[38px]"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${syncBusy ? 'animate-spin' : ''}`} />
-                  <span>
-                    {syncBusy
-                      ? lang === 'sw'
-                        ? 'Inasawazisha...'
-                        : 'Syncing...'
-                      : lang === 'sw'
-                        ? 'Sawazisha Supabase Sasa'
-                        : 'Sync Supabase Now'}
-                  </span>
-                </button>
+                {!device.is_claimed ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('profile')}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE4D7] bg-white px-4 py-2 text-xs font-semibold text-[#182414] hover:border-[#82C841] min-h-[38px]"
+                  >
+                    <span>{lang === 'sw' ? 'Unganisha ESP32 Kwenye Wasifu' : 'Pair ESP32 in Profile'}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleTriggerSupabaseSync}
+                    disabled={syncBusy}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#82C841] px-4 py-2 text-xs font-bold text-[#13200D] hover:bg-[#72B634] min-h-[38px]"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${syncBusy ? 'animate-spin' : ''}`} />
+                    <span>
+                      {syncBusy
+                        ? lang === 'sw'
+                          ? 'Inasawazisha...'
+                          : 'Syncing...'
+                        : lang === 'sw'
+                          ? 'Sawazisha Supabase Sasa'
+                          : 'Sync Supabase Now'}
+                    </span>
+                  </button>
+                )}
               </div>
             </div>
           </div>

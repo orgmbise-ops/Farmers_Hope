@@ -69,10 +69,11 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({ history, lang })
   const innerH = height - padY * 2;
 
   const points = recent.map((item, idx) => {
-    const val =
+    const rawVal =
       metric === 'airTemperature'
         ? (item.airTemperature ?? item.temperature)
         : item[metric];
+    const val = Number.isFinite(Number(rawVal)) ? Number(rawVal) : active.min;
     const norm = Math.max(0, Math.min(1, (val - active.min) / (active.max - active.min)));
     const x = recent.length === 1 ? padX + innerW / 2 : padX + (idx / (recent.length - 1)) * innerW;
     const y = padY + innerH - norm * innerH;

@@ -227,14 +227,36 @@ export default function App() {
           FarmStateResponse,
           'device' | 'mqtt' | 'sync' | 'telemetryHistory' | 'wateringEvents'
         >;
-        setFarmState((prev) => ({
-          ...prev,
-          device: live.device ?? prev.device,
-          mqtt: live.mqtt ?? prev.mqtt,
-          sync: live.sync ?? prev.sync,
-          telemetryHistory: live.telemetryHistory ?? prev.telemetryHistory,
-          wateringEvents: live.wateringEvents ?? prev.wateringEvents,
-        }));
+        setFarmState((prev) => {
+          const nextDevice = live.device ?? prev.device;
+          const incomingHistory = live.telemetryHistory ?? [];
+          let mergedHistory = prev.telemetryHistory;
+
+          if (incomingHistory.length > 0) {
+            if (nextDevice.is_claimed) {
+              mergedHistory = incomingHistory;
+            } else {
+              const seen = new Set<string>();
+              const combined = [...prev.telemetryHistory, ...incomingHistory].filter((item) => {
+                const key = `${item.recorded_at}:${item.soilMoisture}:${item.source}`;
+                if (seen.has(key)) return false;
+                seen.add(key);
+                return true;
+              });
+              combined.sort((a, b) => a.recorded_at.localeCompare(b.recorded_at));
+              mergedHistory = combined.slice(-40);
+            }
+          }
+
+          return {
+            ...prev,
+            device: nextDevice,
+            mqtt: live.mqtt ?? prev.mqtt,
+            sync: live.sync ?? prev.sync,
+            telemetryHistory: mergedHistory,
+            wateringEvents: live.wateringEvents ?? prev.wateringEvents,
+          };
+        });
       }
     } catch {
       // ignore transient poll errors
@@ -274,6 +296,9 @@ export default function App() {
       Boolean(farmState.mqtt?.enabled || farmState.sync?.supabase_connected);
     if (activeTab !== 'monitor' && !isLiveHome) {
       return;
+    }
+    if (activeTab === 'monitor') {
+      void fetchLiveTelemetry();
     }
     const intervalMs = activeTab === 'monitor' ? 10000 : 25000;
     const timer = window.setInterval(() => {
@@ -554,11 +579,22 @@ export default function App() {
       }
       if (res.ok) {
         const data = await res.json();
-        persistStateLocally({
-          ...farmState,
-          device: data.device,
-          telemetryHistory: [...farmState.telemetryHistory, data.record].slice(-60),
-          wateringEvents: data.wateringEvents ?? farmState.wateringEvents,
+        setFarmState((prev) => {
+          const next: FarmStateResponse = {
+            ...prev,
+            device: data.device ?? prev.device,
+            sync: data.sync ?? prev.sync,
+            telemetryHistory: [...prev.telemetryHistory, data.record].slice(-60),
+            wateringEvents: data.wateringEvents ?? prev.wateringEvents,
+          };
+          if (authUser && !authUser.isGuest) {
+            try {
+              localStorage.setItem(`${STORAGE_STATE_KEY}_${authUser.id}`, JSON.stringify(next));
+            } catch {
+              // ignore quota
+            }
+          }
+          return next;
         });
         return;
       }
@@ -852,18 +888,36 @@ export default function App() {
         handleSessionExpired();
         return { ok: false, error: 'Session expired. Please sign in again.' };
       }
-      const data = await res.json();
-      if (!res.ok) {
-        return { ok: false, error: data.error || 'Supabase sync failed.' };
+      const raw = await res.text();
+      const data = raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      if (!res.ok || data.ok === false) {
+        return {
+          ok: false,
+          error:
+            (typeof data.error === 'string' && data.error) ||
+            `Supabase sync failed (HTTP ${res.status}).`,
+        };
       }
-      persistStateLocally({
-        ...farmState,
-        device: data.device ?? farmState.device,
-        sync: data.sync ?? farmState.sync,
-        telemetryHistory: data.telemetryHistory ?? farmState.telemetryHistory,
-        wateringEvents: data.wateringEvents ?? farmState.wateringEvents,
+      setFarmState((prev) => {
+        const next: FarmStateResponse = {
+          ...prev,
+          device: (data.device as FarmStateResponse['device']) ?? prev.device,
+          sync: (data.sync as FarmStateResponse['sync']) ?? prev.sync,
+          telemetryHistory:
+            (data.telemetryHistory as FarmStateResponse['telemetryHistory']) ?? prev.telemetryHistory,
+          wateringEvents:
+            (data.wateringEvents as FarmStateResponse['wateringEvents']) ?? prev.wateringEvents,
+        };
+        if (authUser && !authUser.isGuest) {
+          try {
+            localStorage.setItem(`${STORAGE_STATE_KEY}_${authUser.id}`, JSON.stringify(next));
+          } catch {
+            // ignore quota
+          }
+        }
+        return next;
       });
-      return { ok: true, pulled: data.pulledTelemetry ?? 0 };
+      return { ok: true, pulled: Number(data.pulledTelemetry ?? 0) };
     } catch {
       return {
         ok: false,
