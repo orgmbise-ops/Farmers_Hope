@@ -1,0 +1,23 @@
+{
+  "short_name": "ShambaSmart",
+  "name": "Shamba Smart · Farmers Hope",
+  "description": "Smart IoT farming companion for precision agriculture, soil telemetry monitoring, pump controls, and AI agronomy advice.",
+  "icons": [
+    {
+      "src": "/assets/aistudio/IMG_20260412_202715_a89599b2.png",
+      "type": "image/png",
+      "sizes": "192x192"
+    },
+    {
+      "src": "/assets/aistudio/IMG_20260412_202715_a89599b2.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "any maskable"
+    }
+  ],
+  "start_url": "/",
+  "background_color": "#0B130E",
+  "theme_color": "#0B130E",
+  "display": "standalone",
+  "orientation": "portrait"
+}

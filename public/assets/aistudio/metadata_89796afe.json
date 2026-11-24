@@ -1,0 +1,8 @@
+{
+  "name": "Shamba Smart",
+  "description": "Smart IoT farming companion for precision agriculture, soil telemetry monitoring, pump controls, and AI agronomy advice.",
+  "permissions": [],
+  "capabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

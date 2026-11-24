@@ -1,0 +1,163 @@
+section,object_name,detail_1,detail_2,detail_3
+1_TABLE_RLS,actuator_states,OK (1 active policies),rls_enabled=true,
+1_TABLE_RLS,ai_interaction_logs,OK (2 active policies),rls_enabled=true,
+1_TABLE_RLS,app_control,OK (1 active policies),rls_enabled=true,
+1_TABLE_RLS,device_inventory,OK (3 active policies),rls_enabled=true,
+1_TABLE_RLS,farm_news,OK (1 active policies),rls_enabled=true,
+1_TABLE_RLS,farm_telemetry,OK (3 active policies),rls_enabled=true,
+1_TABLE_RLS,farmers,OK (3 active policies),rls_enabled=true,
+1_TABLE_RLS,offline_logs,OK (2 active policies),rls_enabled=true,
+1_TABLE_RLS,soil_logs,OK (1 active policies),rls_enabled=true,
+1_TABLE_RLS,watering_events,OK (3 active policies),rls_enabled=true,
+1_TABLE_RLS,weather_cache,OK (1 active policies),rls_enabled=true,
+1_TABLE_RLS,weekly_report_requests,OK (2 active policies),rls_enabled=true,
+2_RLS_POLICY,actuator_states,ALL -> actuator_states_own,roles=public,USING=((auth.uid() = user_id)) | WITH CHECK=((auth.uid() = user_id))
+2_RLS_POLICY,ai_interaction_logs,INSERT -> ai_logs_insert_own,roles=public,USING=(none) | WITH CHECK=((auth.uid() = user_id))
+2_RLS_POLICY,ai_interaction_logs,SELECT -> ai_logs_select_own,roles=public,USING=((auth.uid() = user_id)) | WITH CHECK=(none)
+2_RLS_POLICY,app_control,SELECT -> Allow read access to app_control,"roles=anon,authenticated",USING=(true) | WITH CHECK=(none)
+2_RLS_POLICY,device_inventory,SELECT -> ESP32 read device command,roles=anon,USING=(true) | WITH CHECK=(none)
+2_RLS_POLICY,device_inventory,SELECT -> Users view own devices,roles=authenticated,USING=((owner_id = auth.uid())) | WITH CHECK=(none)
+2_RLS_POLICY,device_inventory,UPDATE -> Users control own devices,roles=authenticated,USING=((owner_id = auth.uid())) | WITH CHECK=((owner_id = auth.uid()))
+2_RLS_POLICY,farm_news,SELECT -> farm_news_read_all,roles=public,USING=(true) | WITH CHECK=(none)
+2_RLS_POLICY,farm_telemetry,INSERT -> ESP32 insert telemetry,roles=anon,USING=(none) | WITH CHECK=((serial_number IS NOT NULL))
+2_RLS_POLICY,farm_telemetry,SELECT -> Allow public reads,roles=public,USING=(true) | WITH CHECK=(none)
+2_RLS_POLICY,farm_telemetry,SELECT -> Users read own telemetry,roles=authenticated,"USING=((EXISTS ( SELECT 1
+   FROM device_inventory d
+  WHERE ((d.serial_number = farm_telemetry.serial_number) AND (d.owner_id = auth.uid()))))) | WITH CHECK=(none)"
+2_RLS_POLICY,farmers,INSERT -> farmers_insert_own,roles=authenticated,USING=(none) | WITH CHECK=((( SELECT auth.uid() AS uid) = user_id))
+2_RLS_POLICY,farmers,SELECT -> farmers_select_own,roles=authenticated,USING=((( SELECT auth.uid() AS uid) = user_id)) | WITH CHECK=(none)
+2_RLS_POLICY,farmers,UPDATE -> farmers_update_own,roles=authenticated,USING=((( SELECT auth.uid() AS uid) = user_id)) | WITH CHECK=((( SELECT auth.uid() AS uid) = user_id))
+2_RLS_POLICY,offline_logs,INSERT -> offline_logs_insert_own,roles=public,USING=(none) | WITH CHECK=((auth.uid() = user_id))
+2_RLS_POLICY,offline_logs,SELECT -> offline_logs_select_own,roles=public,USING=((auth.uid() = user_id)) | WITH CHECK=(none)
+2_RLS_POLICY,soil_logs,ALL -> soil_logs_own,roles=public,USING=((auth.uid() = user_id)) | WITH CHECK=((auth.uid() = user_id))
+2_RLS_POLICY,watering_events,INSERT -> watering_events_insert_own,roles=authenticated,USING=(none) | WITH CHECK=((( SELECT auth.uid() AS uid) = user_id))
+2_RLS_POLICY,watering_events,SELECT -> watering_events_select_own,roles=authenticated,USING=((( SELECT auth.uid() AS uid) = user_id)) | WITH CHECK=(none)
+2_RLS_POLICY,watering_events,UPDATE -> watering_events_update_own,roles=authenticated,USING=((( SELECT auth.uid() AS uid) = user_id)) | WITH CHECK=((( SELECT auth.uid() AS uid) = user_id))
+2_RLS_POLICY,weather_cache,SELECT -> weather_cache_read_all,roles=public,USING=(true) | WITH CHECK=(none)
+2_RLS_POLICY,weekly_report_requests,INSERT -> weekly_reports_insert_own,roles=public,USING=(none) | WITH CHECK=((auth.uid() = user_id))
+2_RLS_POLICY,weekly_report_requests,SELECT -> weekly_reports_select_own,roles=public,USING=((auth.uid() = user_id)) | WITH CHECK=(none)
+3_COLUMN,actuator_states,device_id,text,nullable=NO | default=none
+3_COLUMN,actuator_states,last_updated,timestamp with time zone,nullable=YES | default=now()
+3_COLUMN,actuator_states,user_id,uuid,nullable=YES | default=none
+3_COLUMN,actuator_states,water_pump_enabled,boolean,nullable=YES | default=false
+3_COLUMN,ai_interaction_logs,ai_response,text,nullable=YES | default=none
+3_COLUMN,ai_interaction_logs,context_crop,text,nullable=YES | default=none
+3_COLUMN,ai_interaction_logs,context_ph,numeric,nullable=YES | default=none
+3_COLUMN,ai_interaction_logs,created_at,timestamp with time zone,nullable=YES | default=now()
+3_COLUMN,ai_interaction_logs,id,uuid,nullable=NO | default=uuid_generate_v4()
+3_COLUMN,ai_interaction_logs,is_live_data,boolean,nullable=YES | default=false
+3_COLUMN,ai_interaction_logs,language,text,nullable=YES | default='sw'::text
+3_COLUMN,ai_interaction_logs,recorded_at,timestamp with time zone,nullable=YES | default=none
+3_COLUMN,ai_interaction_logs,user_id,uuid,nullable=YES | default=none
+3_COLUMN,ai_interaction_logs,user_message,text,nullable=YES | default=none
+3_COLUMN,ai_learning_summary,avg_ph_context,numeric,nullable=YES | default=none
+3_COLUMN,ai_learning_summary,context_crop,text,nullable=YES | default=none
+3_COLUMN,ai_learning_summary,language,text,nullable=YES | default=none
+3_COLUMN,ai_learning_summary,total_interactions,bigint,nullable=YES | default=none
+3_COLUMN,ai_learning_summary,unique_farmers,bigint,nullable=YES | default=none
+3_COLUMN,ai_learning_summary,week,timestamp with time zone,nullable=YES | default=none
+3_COLUMN,ai_learning_summary,with_live_sensor,bigint,nullable=YES | default=none
+3_COLUMN,app_control,id,integer,nullable=NO | default=none
+3_COLUMN,app_control,pump_req,text,nullable=YES | default=none
+3_COLUMN,device_inventory,claim_code,text,nullable=NO | default=none
+3_COLUMN,device_inventory,claimed_at,timestamp with time zone,nullable=YES | default=none
+3_COLUMN,device_inventory,created_at,timestamp with time zone,nullable=NO | default=now()
+3_COLUMN,device_inventory,device_name,text,nullable=YES | default='Smart Irrigation Unit'::text
+3_COLUMN,device_inventory,id,bigint,nullable=NO | default=none
+3_COLUMN,device_inventory,is_claimed,boolean,nullable=NO | default=false
+3_COLUMN,device_inventory,owner_id,uuid,nullable=YES | default=none
+3_COLUMN,device_inventory,pump_req,text,nullable=NO | default='IDLE'::text
+3_COLUMN,device_inventory,serial_number,text,nullable=NO | default=none
+3_COLUMN,farm_news,cached_at,timestamp with time zone,nullable=YES | default=now()
+3_COLUMN,farm_news,category,text,nullable=YES | default=none
+3_COLUMN,farm_news,content_url,text,nullable=YES | default=none
+3_COLUMN,farm_news,id,uuid,nullable=NO | default=uuid_generate_v4()
+3_COLUMN,farm_news,publisher,text,nullable=YES | default=none
+3_COLUMN,farm_news,time_ago,text,nullable=YES | default=none
+3_COLUMN,farm_news,title,text,nullable=NO | default=none
+3_COLUMN,farm_telemetry,created_at,timestamp with time zone,"nullable=NO | default=timezone('utc'::text, now())"
+3_COLUMN,farm_telemetry,ec,integer,nullable=YES | default=none
+3_COLUMN,farm_telemetry,humidity,numeric,nullable=YES | default=none
+3_COLUMN,farm_telemetry,id,bigint,nullable=NO | default=none
+3_COLUMN,farm_telemetry,mode,text,nullable=YES | default=none
+3_COLUMN,farm_telemetry,moisture,integer,nullable=YES | default=none
+3_COLUMN,farm_telemetry,nitrogen,integer,nullable=YES | default=0
+3_COLUMN,farm_telemetry,ph,numeric,nullable=YES | default=none
+3_COLUMN,farm_telemetry,phosphorus,integer,nullable=YES | default=0
+3_COLUMN,farm_telemetry,potassium,integer,nullable=YES | default=0
+3_COLUMN,farm_telemetry,pump,boolean,nullable=YES | default=none
+3_COLUMN,farm_telemetry,serial_number,text,nullable=YES | default=none
+3_COLUMN,farm_telemetry,temperature,numeric,nullable=YES | default=none
+3_COLUMN,farmers,created_at,timestamp with time zone,nullable=NO | default=now()
+3_COLUMN,farmers,id,uuid,nullable=NO | default=uuid_generate_v4()
+3_COLUMN,farmers,is_premium,boolean,nullable=YES | default=false
+3_COLUMN,farmers,name,text,nullable=YES | default=none
+3_COLUMN,farmers,premium_expires,timestamp with time zone,nullable=YES | default=none
+3_COLUMN,farmers,premium_since,timestamp with time zone,nullable=YES | default=none
+3_COLUMN,farmers,primary_crop,text,nullable=YES | default=none
+3_COLUMN,farmers,scan_count_this_month,integer,nullable=YES | default=0
+3_COLUMN,farmers,scan_reset_date,timestamp with time zone,nullable=YES | default=now()
+3_COLUMN,farmers,user_id,uuid,nullable=YES | default=none
+3_COLUMN,offline_logs,device_id,text,nullable=YES | default=none
+3_COLUMN,offline_logs,duration_seconds,numeric,nullable=YES | default=none
+3_COLUMN,offline_logs,event_type,text,nullable=YES | default=none
+3_COLUMN,offline_logs,farm_condition,text,nullable=YES | default=none
+3_COLUMN,offline_logs,id,uuid,nullable=NO | default=uuid_generate_v4()
+3_COLUMN,offline_logs,liters_distributed,numeric,nullable=YES | default=none
+3_COLUMN,offline_logs,recorded_at,timestamp with time zone,nullable=YES | default=none
+3_COLUMN,offline_logs,sensor_ec,numeric,nullable=YES | default=none
+3_COLUMN,offline_logs,sensor_moisture,numeric,nullable=YES | default=none
+3_COLUMN,offline_logs,sensor_ph,numeric,nullable=YES | default=none
+3_COLUMN,offline_logs,sensor_temp,numeric,nullable=YES | default=none
+3_COLUMN,offline_logs,synced_at,timestamp with time zone,nullable=YES | default=now()
+3_COLUMN,offline_logs,user_id,uuid,nullable=YES | default=none
+3_COLUMN,offline_sync_summary,device_id,text,nullable=YES | default=none
+3_COLUMN,offline_sync_summary,last_offline_record,timestamp with time zone,nullable=YES | default=none
+3_COLUMN,offline_sync_summary,pump_sessions,bigint,nullable=YES | default=none
+3_COLUMN,offline_sync_summary,sync_day,timestamp with time zone,nullable=YES | default=none
+3_COLUMN,offline_sync_summary,total_liters,numeric,nullable=YES | default=none
+3_COLUMN,offline_sync_summary,total_pump_minutes,numeric,nullable=YES | default=none
+3_COLUMN,offline_sync_summary,user_id,uuid,nullable=YES | default=none
+3_COLUMN,soil_logs,created_at,timestamp with time zone,nullable=YES | default=now()
+3_COLUMN,soil_logs,device_id,text,nullable=YES | default=none
+3_COLUMN,soil_logs,ec,numeric,nullable=YES | default=none
+3_COLUMN,soil_logs,humidity,numeric,nullable=YES | default=none
+3_COLUMN,soil_logs,id,uuid,nullable=NO | default=uuid_generate_v4()
+3_COLUMN,soil_logs,ph,numeric,nullable=YES | default=none
+3_COLUMN,soil_logs,recorded_at,timestamp with time zone,nullable=YES | default=none
+3_COLUMN,soil_logs,soil_moisture,numeric,nullable=YES | default=none
+3_COLUMN,soil_logs,temperature,numeric,nullable=YES | default=none
+3_COLUMN,soil_logs,user_id,uuid,nullable=YES | default=none
+3_COLUMN,watering_events,created_at,timestamp with time zone,nullable=NO | default=now()
+3_COLUMN,watering_events,ended_at,timestamp with time zone,nullable=YES | default=none
+3_COLUMN,watering_events,id,uuid,nullable=NO | default=uuid_generate_v4()
+3_COLUMN,watering_events,liters_distributed,numeric,nullable=YES | default=0
+3_COLUMN,watering_events,started_at,timestamp with time zone,nullable=YES | default=none
+3_COLUMN,watering_events,synced_from_offline,boolean,nullable=YES | default=false
+3_COLUMN,watering_events,user_id,uuid,nullable=YES | default=none
+3_COLUMN,weather_cache,condition,text,nullable=YES | default=none
+3_COLUMN,weather_cache,current_temp,numeric,nullable=YES | default=none
+3_COLUMN,weather_cache,humidity,integer,nullable=YES | default=none
+3_COLUMN,weather_cache,id,uuid,nullable=NO | default=uuid_generate_v4()
+3_COLUMN,weather_cache,location,text,nullable=YES | default=none
+3_COLUMN,weather_cache,updated_at,timestamp with time zone,nullable=YES | default=now()
+3_COLUMN,weather_cache,wind_speed,numeric,nullable=YES | default=none
+3_COLUMN,weekly_report_requests,avg_ec,numeric,nullable=YES | default=none
+3_COLUMN,weekly_report_requests,avg_moisture,numeric,nullable=YES | default=none
+3_COLUMN,weekly_report_requests,avg_ph,numeric,nullable=YES | default=none
+3_COLUMN,weekly_report_requests,avg_temp,numeric,nullable=YES | default=none
+3_COLUMN,weekly_report_requests,created_at,timestamp with time zone,nullable=YES | default=now()
+3_COLUMN,weekly_report_requests,email,text,nullable=NO | default=none
+3_COLUMN,weekly_report_requests,farmer_name,text,nullable=YES | default=none
+3_COLUMN,weekly_report_requests,id,uuid,nullable=NO | default=uuid_generate_v4()
+3_COLUMN,weekly_report_requests,primary_crop,text,nullable=YES | default=none
+3_COLUMN,weekly_report_requests,readings_count,integer,nullable=YES | default=none
+3_COLUMN,weekly_report_requests,sent,boolean,nullable=YES | default=false
+3_COLUMN,weekly_report_requests,sent_at,timestamp with time zone,nullable=YES | default=none
+3_COLUMN,weekly_report_requests,total_liters,numeric,nullable=YES | default=none
+3_COLUMN,weekly_report_requests,total_pump_minutes,numeric,nullable=YES | default=none
+3_COLUMN,weekly_report_requests,user_id,uuid,nullable=YES | default=none
+3_COLUMN,weekly_report_requests,week_end,timestamp with time zone,nullable=YES | default=none
+3_COLUMN,weekly_report_requests,week_start,timestamp with time zone,nullable=YES | default=none
+4_DEVICE_ROW,device_inventory,"{""id"":1,""serial_number"":""AGRI-ESP32-001"",""claim_code"":""849201"",""device_name"":""Field Unit 01"",""owner_id"":null,""is_claimed"":false,""pump_req"":""IDLE"",""claimed_at"":null,""created_at"":""2026-11-21T08:12:34.885743+00:00""}",,
+5_APP_CONTROL_ROW,app_control,"{""id"":1,""pump_req"":""STOP""}",,
