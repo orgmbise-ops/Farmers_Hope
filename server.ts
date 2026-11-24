@@ -10,7 +10,7 @@ import net from "net";
 import { fileURLToPath } from "url";
 import mqtt, { type MqttClient } from "mqtt";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
-import { SupabaseBridge, type InboundTelemetryPayload } from "./server/supabaseBridge";
+import { SupabaseBridge, type InboundTelemetryPayload } from "./server/supabaseBridge.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2173,7 +2173,7 @@ export async function createApp(options: CreateAppOptions = {}) {
     return res.json({ token, user });
   });
 
-  app.post("/api/auth/demo", (_req, res) => {
+  app.post(["/api/auth/demo", "/api/auth/guest"], (_req, res) => {
     const guestProfile = createDefaultGuestProfile();
     const user: SessionUser = {
       id: `farmer-guest-${crypto.randomUUID().slice(0, 6)}`,
@@ -4088,7 +4088,13 @@ async function startServer() {
   process.on("SIGINT", shutdown);
 }
 
-if (!IS_VERCEL_RUNTIME && process.env.SHAMBA_NO_LISTEN !== "1") {
+const entryArg = process.argv[1] ? path.resolve(process.argv[1]) : "";
+const isDirectServerEntry =
+  entryArg === path.resolve(__filename) ||
+  entryArg.endsWith(`${path.sep}server.ts`) ||
+  entryArg.endsWith(`${path.sep}server.js`);
+
+if (!IS_VERCEL_RUNTIME && process.env.SHAMBA_NO_LISTEN !== "1" && isDirectServerEntry) {
   startServer().catch((err) => {
     console.error("[Shamba Smart Server Failed]:", err);
     process.exit(1);
