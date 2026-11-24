@@ -2,6 +2,7 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import fs from "fs";
+import os from "os";
 import path from "path";
 import crypto from "crypto";
 import dns from "dns";
@@ -14,8 +15,28 @@ import { SupabaseBridge, type InboundTelemetryPayload } from "./server/supabaseB
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const DATA_DIR = path.resolve(__dirname, ".data");
+const IS_VERCEL_RUNTIME = Boolean(process.env.VERCEL);
+const DATA_DIR = IS_VERCEL_RUNTIME
+  ? path.resolve(os.tmpdir(), "shamba-smart-data")
+  : path.resolve(__dirname, ".data");
 const STATE_FILE = path.resolve(DATA_DIR, "farm-state.json");
+
+const EPHEMERAL_FALLBACK_KEY = crypto.randomBytes(32).toString("hex");
+
+function getSessionSigningKey(): string {
+  const explicit = process.env.SESSION_SECRET?.trim();
+  if (explicit) return explicit;
+  const envSeed =
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+    process.env.GEMINI_API_KEY?.trim() ||
+    process.env.VERCEL_DEPLOYMENT_ID?.trim() ||
+    process.env.SUPABASE_ANON_KEY?.trim() ||
+    process.env.VITE_SUPABASE_ANON_KEY?.trim();
+  if (envSeed) {
+    return crypto.createHash("sha256").update(`shamba-smart-session:${envSeed}`).digest("hex");
+  }
+  return EPHEMERAL_FALLBACK_KEY;
+}
 
 function createGeminiClient(apiVersion?: string): GoogleGenAI | null {
   const key = process.env.GEMINI_API_KEY?.trim();
@@ -1152,24 +1173,78 @@ async function validateMqttBrokerUrl(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
-async function startServer() {
+type SessionUser = {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  region: string;
+  district?: string;
+  acreage?: number;
+  primary_crop?: string;
+  soil_type?: string;
+  irrigation_type?: string;
+  isGuest?: boolean;
+};
+
+function signStatelessSession(user: SessionUser): string {
+  const prefix = user.isGuest ? "ssg" : "ssl";
+  const payload = Buffer.from(
+    JSON.stringify({
+      u: user,
+      iat: Date.now(),
+    }),
+    "utf8"
+  ).toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", getSessionSigningKey())
+    .update(`${prefix}.${payload}`)
+    .digest("base64url");
+  return `${prefix}.${payload}.${sig}`;
+}
+
+function verifyStatelessSession(token: string): SessionUser | null {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [prefix, payload, sig] = parts;
+  if (prefix !== "ssg" && prefix !== "ssl") return null;
+  const expectedSig = crypto
+    .createHmac("sha256", getSessionSigningKey())
+    .update(`${prefix}.${payload}`)
+    .digest("base64url");
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+      u?: SessionUser;
+      iat?: number;
+    };
+    if (!parsed?.u?.id) return null;
+    if (typeof parsed.iat === "number" && Date.now() - parsed.iat > 30 * 24 * 60 * 60 * 1000) {
+      return null;
+    }
+    return {
+      ...parsed.u,
+      isGuest: prefix === "ssg",
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface CreateAppOptions {
+  serverless?: boolean;
+}
+
+export async function createApp(options: CreateAppOptions = {}) {
+  const isServerless = Boolean(options.serverless ?? IS_VERCEL_RUNTIME);
   const app = express();
   const PORT = parseInt(process.env.PORT || "3000", 10);
 
   let state = loadState();
-  type SessionUser = {
-    id: string;
-    name: string;
-    email: string;
-    phone: string;
-    region: string;
-    district?: string;
-    acreage?: number;
-    primary_crop?: string;
-    soil_type?: string;
-    irrigation_type?: string;
-    isGuest?: boolean;
-  };
   const sessions = new Map<string, SessionUser>();
   const guestWorkspaces = new Map<string, UserWorkspace>();
   const hydratedUsers = new Set<string>();
@@ -1542,64 +1617,99 @@ async function startServer() {
     return Array.from(set);
   };
 
-  for (const [userId, ws] of Object.entries(state.userWorkspaces)) {
-    if (ws.mqttConfig?.enabled) {
-      const key = `user:${userId}`;
-      connectMqttBridge(ws, key, undefined, { userId, isGuest: false }).catch((err) => {
-        getMqttRuntime(key).lastError = err instanceof Error ? err.message : "Failed to initialize MQTT bridge";
+  if (!isServerless) {
+    for (const [userId, ws] of Object.entries(state.userWorkspaces)) {
+      if (ws.mqttConfig?.enabled) {
+        const key = `user:${userId}`;
+        connectMqttBridge(ws, key, undefined, { userId, isGuest: false }).catch((err) => {
+          getMqttRuntime(key).lastError = err instanceof Error ? err.message : "Failed to initialize MQTT bridge";
+        });
+      }
+    }
+
+    if (supabaseBridge.isConfigured()) {
+      supabaseBridge.startSyncLoop(getAllClaimedSerials, {
+        onInboundTelemetry: (payload: InboundTelemetryPayload) => {
+          const targets = listAllWorkspacesWithSerial(payload.serial_number);
+          for (const target of targets) {
+            ingestUnifiedTelemetry(
+              target.workspace,
+              target.workspaceKey,
+              {
+                soilMoisture: payload.soilMoisture,
+                ph: payload.ph,
+                ec: payload.ec,
+                temperature: payload.temperature,
+                humidity: payload.humidity,
+                nitrogen: payload.nitrogen ?? undefined,
+                phosphorus: payload.phosphorus ?? undefined,
+                potassium: payload.potassium ?? undefined,
+                serial_number: payload.serial_number,
+                recorded_at: payload.recorded_at,
+                source: "SUPABASE",
+              },
+              {
+                userId: target.userId,
+                isGuest: target.isGuest,
+                skipSupabaseTelemetryMirror: true,
+              }
+            );
+          }
+        },
+        onInboundPumpCommand: (pumpReq: "START" | "STOP", serialNumber?: string) => {
+          if (!serialNumber) return;
+          const targets = listAllWorkspacesWithSerial(serialNumber);
+          for (const target of targets) {
+            const nextEnabled = pumpReq === "START";
+            if (nextEnabled !== target.workspace.device.water_pump_enabled || target.workspace.device.pump_req !== pumpReq) {
+              syncPumpAndWatering(target.workspace, target.workspaceKey, nextEnabled, {
+                reason: "SUPABASE_REMOTE_COMMAND",
+                userId: target.userId,
+                isGuest: target.isGuest,
+                skipSupabaseMirror: true,
+              });
+              if (!target.isGuest) saveState(state);
+            }
+          }
+        },
       });
     }
   }
 
-  if (supabaseBridge.isConfigured()) {
-    supabaseBridge.startSyncLoop(getAllClaimedSerials, {
-      onInboundTelemetry: (payload: InboundTelemetryPayload) => {
-        const targets = listAllWorkspacesWithSerial(payload.serial_number);
-        for (const target of targets) {
-          ingestUnifiedTelemetry(
-            target.workspace,
-            target.workspaceKey,
-            {
-              soilMoisture: payload.soilMoisture,
-              ph: payload.ph,
-              ec: payload.ec,
-              temperature: payload.temperature,
-              humidity: payload.humidity,
-              nitrogen: payload.nitrogen ?? undefined,
-              phosphorus: payload.phosphorus ?? undefined,
-              potassium: payload.potassium ?? undefined,
-              serial_number: payload.serial_number,
-              recorded_at: payload.recorded_at,
-              source: "SUPABASE",
-            },
-            {
-              userId: target.userId,
-              isGuest: target.isGuest,
-              skipSupabaseTelemetryMirror: true,
-            }
-          );
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        if (!origin) return callback(null, true);
+        try {
+          const parsed = new URL(origin);
+          const host = parsed.hostname.toLowerCase();
+          const appHost = process.env.APP_URL ? new URL(process.env.APP_URL).hostname.toLowerCase() : "";
+          const vercelHost = process.env.VERCEL_URL?.toLowerCase() || "";
+          const vercelProdHost = process.env.VERCEL_PROJECT_PRODUCTION_URL?.toLowerCase() || "";
+          const allowed =
+            host === "localhost" ||
+            host === "127.0.0.1" ||
+            host === "shambasmart.online" ||
+            host === "www.shambasmart.online" ||
+            (appHost && host === appHost) ||
+            (vercelHost && host === vercelHost) ||
+            (vercelProdHost && host === vercelProdHost) ||
+            host.endsWith(".vercel.app") ||
+            host.endsWith(".run.app");
+          return callback(null, allowed);
+        } catch {
+          return callback(null, false);
         }
       },
-      onInboundPumpCommand: (pumpReq: "START" | "STOP", serialNumber?: string) => {
-        if (!serialNumber) return;
-        const targets = listAllWorkspacesWithSerial(serialNumber);
-        for (const target of targets) {
-          const nextEnabled = pumpReq === "START";
-          if (nextEnabled !== target.workspace.device.water_pump_enabled || target.workspace.device.pump_req !== pumpReq) {
-            syncPumpAndWatering(target.workspace, target.workspaceKey, nextEnabled, {
-              reason: "SUPABASE_REMOTE_COMMAND",
-              userId: target.userId,
-              isGuest: target.isGuest,
-              skipSupabaseMirror: true,
-            });
-            if (!target.isGuest) saveState(state);
-          }
-        }
-      },
-    });
-  }
-
-  app.use(cors());
+      credentials: false,
+    })
+  );
+  app.use((req, _res, next) => {
+    if (req.body !== undefined && typeof req.body === "object") {
+      (req as express.Request & { _body?: boolean })._body = true;
+    }
+    next();
+  });
   app.use(express.json({ limit: "15mb" }));
 
   type AuthedRequest = express.Request & {
@@ -1783,6 +1893,14 @@ async function startServer() {
     const sessionUser = sessions.get(token);
     if (sessionUser) {
       (req as AuthedRequest).authUser = sessionUser;
+      (req as AuthedRequest).authToken = token;
+      return next();
+    }
+
+    const statelessUser = verifyStatelessSession(token);
+    if (statelessUser) {
+      sessions.set(token, statelessUser);
+      (req as AuthedRequest).authUser = statelessUser;
       (req as AuthedRequest).authToken = token;
       return next();
     }
@@ -2008,7 +2126,7 @@ async function startServer() {
     getOrInitUserWorkspace(user);
     saveState(state);
 
-    const token = crypto.randomBytes(32).toString("hex");
+    const token = signStatelessSession(user);
     sessions.set(token, user);
     return res.status(201).json({ token, user });
   });
@@ -2036,7 +2154,6 @@ async function startServer() {
       });
     }
 
-    const token = crypto.randomBytes(32).toString("hex");
     const user: SessionUser = {
       id: account.id,
       name: account.name,
@@ -2051,12 +2168,12 @@ async function startServer() {
       isGuest: false,
     };
     getOrInitUserWorkspace(user);
+    const token = signStatelessSession(user);
     sessions.set(token, user);
     return res.json({ token, user });
   });
 
   app.post("/api/auth/demo", (_req, res) => {
-    const token = crypto.randomBytes(32).toString("hex");
     const guestProfile = createDefaultGuestProfile();
     const user: SessionUser = {
       id: `farmer-guest-${crypto.randomUUID().slice(0, 6)}`,
@@ -2066,6 +2183,7 @@ async function startServer() {
       region: guestProfile.region,
       isGuest: true,
     };
+    const token = signStatelessSession(user);
     guestWorkspaces.set(token, createEmptyWorkspace(guestProfile, `guest-${token.slice(0, 6)}`));
     sessions.set(token, user);
     return res.json({ token, user });
@@ -3869,63 +3987,98 @@ async function startServer() {
     }
   });
 
-  const distPath = path.resolve(__dirname, "dist");
-  const isProduction = process.env.NODE_ENV === "production";
-  const hasDist = fs.existsSync(distPath);
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "API route not found." });
+  });
 
-  if (isProduction && hasDist) {
-    app.use(express.static(distPath));
-    app.use((req, res, next) => {
-      if (req.method === "GET" && !req.path.startsWith("/api")) {
-        return res.sendFile(path.resolve(distPath, "index.html"));
+  app.use(
+    (
+      err: unknown,
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (req.path.startsWith("/api")) {
+        const msg = err instanceof Error ? err.message : "Internal server error.";
+        return res.status(500).json({ error: msg });
       }
-      next();
-    });
-  } else {
-    const { createServer: createViteServer } = await import("vite");
-    const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false, ws: false },
-      appType: "spa",
-    });
+      return next(err);
+    }
+  );
 
-    app.get("/@vite/client", async (_req, res, next) => {
-      try {
-        const result = await vite.transformRequest("/@vite/client");
-        if (result?.code) {
-          let patched = result.code;
-          const startMarker = "const transport = normalizeModuleRunnerTransport(";
-          const endMarker = "let willUnload = false;";
-          const startIdx = patched.indexOf(startMarker);
-          const endIdx = patched.indexOf(endMarker, startIdx);
-          if (startIdx !== -1 && endIdx !== -1) {
-            patched =
-              patched.slice(0, startIdx) +
-              "const transport = normalizeModuleRunnerTransport({ async connect() {}, async disconnect() {}, send() {} });\n" +
-              patched.slice(endIdx);
-          }
-          res.setHeader("Content-Type", "application/javascript");
-          res.setHeader("Cache-Control", "no-store");
-          return res.send(patched);
+  if (!isServerless) {
+    const distPath = path.resolve(__dirname, "dist");
+    const isProduction = process.env.NODE_ENV === "production";
+    const hasDist = fs.existsSync(distPath);
+
+    if (isProduction && hasDist) {
+      app.use(express.static(distPath));
+      app.use((req, res, next) => {
+        if (req.method === "GET" && !req.path.startsWith("/api")) {
+          return res.sendFile(path.resolve(distPath, "index.html"));
         }
-      } catch {
-        // fallback to vite.middlewares
-      }
-      next();
-    });
+        next();
+      });
+    } else {
+      const vitePkg = "vite";
+      const { createServer: createViteServer } = (await import(
+        /* @vite-ignore */ vitePkg
+      )) as typeof import("vite");
+      const vite = await createViteServer({
+        server: { middlewareMode: true, hmr: false, ws: false },
+        appType: "spa",
+      });
 
-    app.use(vite.middlewares);
+      app.get("/@vite/client", async (_req, res, next) => {
+        try {
+          const result = await vite.transformRequest("/@vite/client");
+          if (result?.code) {
+            let patched = result.code;
+            const startMarker = "const transport = normalizeModuleRunnerTransport(";
+            const endMarker = "let willUnload = false;";
+            const startIdx = patched.indexOf(startMarker);
+            const endIdx = patched.indexOf(endMarker, startIdx);
+            if (startIdx !== -1 && endIdx !== -1) {
+              patched =
+                patched.slice(0, startIdx) +
+                "const transport = normalizeModuleRunnerTransport({ async connect() {}, async disconnect() {}, send() {} });\n" +
+                patched.slice(endIdx);
+            }
+            res.setHeader("Content-Type", "application/javascript");
+            res.setHeader("Cache-Control", "no-store");
+            return res.send(patched);
+          }
+        } catch {
+          // fallback to vite.middlewares
+        }
+        next();
+      });
+
+      app.use(vite.middlewares);
+    }
   }
 
+  return {
+    app,
+    PORT,
+    cleanup: () => {
+      flushStateSync(state);
+      for (const key of mqttBridges.keys()) {
+        disconnectMqttBridge(key);
+      }
+      supabaseBridge.stop();
+    },
+  };
+}
+
+async function startServer() {
+  const { app, PORT, cleanup } = await createApp({ serverless: false });
   const server = app.listen(PORT, "0.0.0.0", () => {
     console.log(`[Shamba Smart Server] Listening on http://0.0.0.0:${PORT}`);
   });
 
   const shutdown = () => {
-    flushStateSync(state);
-    for (const key of mqttBridges.keys()) {
-      disconnectMqttBridge(key);
-    }
-    supabaseBridge.stop();
+    cleanup();
     server.close(() => {
       process.exit(0);
     });
@@ -3935,7 +4088,9 @@ async function startServer() {
   process.on("SIGINT", shutdown);
 }
 
-startServer().catch((err) => {
-  console.error("[Shamba Smart Server Failed]:", err);
-  process.exit(1);
-});
+if (!IS_VERCEL_RUNTIME && process.env.SHAMBA_NO_LISTEN !== "1") {
+  startServer().catch((err) => {
+    console.error("[Shamba Smart Server Failed]:", err);
+    process.exit(1);
+  });
+}

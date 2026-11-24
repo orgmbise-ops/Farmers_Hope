@@ -32,6 +32,20 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMessa
   }
 }
 
+async function safeReadJson<T extends Record<string, unknown>>(
+  res: Response
+): Promise<{ data: T | null; rawText: string }> {
+  const rawText = await res.text();
+  if (!rawText.trim()) {
+    return { data: null, rawText: '' };
+  }
+  try {
+    return { data: JSON.parse(rawText) as T, rawText };
+  } catch {
+    return { data: null, rawText };
+  }
+}
+
 interface LoginViewProps {
   lang: Language;
   onToggleLang: (lang: Language) => void;
@@ -146,7 +160,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const bridgeSupabaseSession = async (
     accessToken: string,
     profilePayload?: MandatoryFarmerProfilePayload
-  ): Promise<{ ok: boolean; farmerSaved?: boolean; farmerError?: string }> => {
+  ): Promise<{ ok: boolean; error?: string; farmerSaved?: boolean; farmerError?: string }> => {
     const res = await fetchWithTimeout(
       '/api/auth/supabase-session',
       {
@@ -159,8 +173,23 @@ export const LoginView: React.FC<LoginViewProps> = ({
       },
       12000
     );
-    if (!res.ok) return { ok: false };
-    const data = await res.json();
+    const { data } = await safeReadJson<{
+      token?: string;
+      user?: AuthUser;
+      error?: string;
+      farmerSaved?: boolean;
+      farmerError?: string;
+    }>(res);
+    if (!res.ok || !data?.token || !data?.user) {
+      return {
+        ok: false,
+        error:
+          data?.error ||
+          (lang === 'sw'
+            ? `Seva ya uthibitisho ilirudisha hitilafu (HTTP ${res.status}).`
+            : `Session verification failed (HTTP ${res.status}).`),
+      };
+    }
     onAuthSuccess(data.token, data.user);
     return { ok: true, farmerSaved: data.farmerSaved, farmerError: data.farmerError };
   };
@@ -238,6 +267,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
               }
               const bridged = await bridgeSupabaseSession(sbData.session.access_token);
               if (bridged.ok) return;
+              setError(
+                bridged.error ||
+                  (lang === 'sw'
+                    ? 'Imeshindikana kuanzisha kikao cha Shamba Smart kwenye seva.'
+                    : 'Failed to establish farm session on the server.')
+              );
+              return;
             }
             if (sbErr) {
               supabaseAuthErrorMsg = sbErr.message || '';
@@ -265,9 +301,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
         },
         8000
       );
-      const data = await res.json();
-      if (!res.ok) {
-        const isNotFound = res.status === 404 || data.code === 'ACCOUNT_NOT_FOUND';
+      const { data } = await safeReadJson<{
+        token?: string;
+        user?: AuthUser;
+        code?: string;
+        error?: string;
+      }>(res);
+      if (!res.ok || !data?.token || !data?.user) {
+        const isNotFound = res.status === 404 && data?.code === 'ACCOUNT_NOT_FOUND';
         if (isNotFound) {
           setSuggestSignUp(true);
           setError(
@@ -275,16 +316,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
               ? lang === 'sw'
                 ? 'Barua pepe hii haijasajiliwa au nenosiri si sahihi. Ikiwa bado hujajisajili, tafadhali Fungua Akaunti (Sign Up) kwanza.'
                 : 'No registered account matched this email and password. If you have not registered yet, please Sign Up / Create Account first.'
-              : data.error ||
+              : data?.error ||
                   (lang === 'sw'
                     ? 'Akaunti hii haijasajiliwa. Tafadhali Fungua Akaunti (Sign Up) kwanza.'
                     : 'Account not found. Please Sign Up / Register first.')
           );
         } else {
           setError(
-            data.error ||
+            data?.error ||
               supabaseAuthErrorMsg ||
-              (lang === 'sw' ? 'Imeshindikana kuingia.' : 'Sign in failed.')
+              (lang === 'sw'
+                ? `Imeshindikana kuingia (HTTP ${res.status}).`
+                : `Sign in failed (HTTP ${res.status}).`)
           );
         }
       } else {
@@ -416,6 +459,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
               );
               return;
             }
+            setError(
+              bridged.error ||
+                (lang === 'sw'
+                  ? 'Akaunti na wasifu zimeundwa, lakini kuanzisha kikao cha seva kulishindikana. Tafadhali ingia (Sign In).'
+                  : 'Account created, but starting the server session failed. Please Sign In.')
+            );
+            return;
           } else if (sbData.user && !sbData.session) {
             setNotice(
               lang === 'sw'
@@ -452,9 +502,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
         },
         8000
       );
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || (lang === 'sw' ? 'Usajili umeshindikana.' : 'Registration failed.'));
+      const { data } = await safeReadJson<{
+        token?: string;
+        user?: AuthUser;
+        error?: string;
+      }>(res);
+      if (!res.ok || !data?.token || !data?.user) {
+        setError(
+          data?.error ||
+            (lang === 'sw'
+              ? `Usajili umeshindikana (HTTP ${res.status}).`
+              : `Registration failed (HTTP ${res.status}).`)
+        );
       } else {
         onAuthSuccess(data.token, data.user);
       }
@@ -480,17 +539,35 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setNotice(null);
     setLoading(true);
     try {
-      const res = await fetchWithTimeout('/api/auth/demo', { method: 'POST' }, 6000);
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Guest login failed.');
+      const res = await fetchWithTimeout('/api/auth/demo', { method: 'POST' }, 8000);
+      const { data } = await safeReadJson<{
+        token?: string;
+        user?: AuthUser;
+        error?: string;
+      }>(res);
+      if (!res.ok || !data?.token || !data?.user) {
+        setError(
+          data?.error ||
+            (lang === 'sw'
+              ? `Imeshindikana kuingia kama mgeni (HTTP ${res.status}).`
+              : `Guest login failed (HTTP ${res.status}).`)
+        );
       } else {
         setIdentifier('');
         setPassword('');
         onAuthSuccess(data.token, data.user);
       }
-    } catch {
-      setError(lang === 'sw' ? 'Hitilafu ya mtandao.' : 'Network connection error.');
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      setError(
+        isTimeout
+          ? lang === 'sw'
+            ? 'Muda wa kuunganisha umekwisha. Tafadhali jaribu tena.'
+            : 'Connection timed out. Please try again.'
+          : lang === 'sw'
+            ? 'Hitilafu ya mtandao.'
+            : 'Network connection error.'
+      );
     } finally {
       setLoading(false);
     }
