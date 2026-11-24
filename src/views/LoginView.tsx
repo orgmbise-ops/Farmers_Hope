@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, ChevronsRight, CloudCheck, Loader2, Lock, Mail, MapPin, Phone, ShieldCheck, Sprout, User } from 'lucide-react';
 import { PrivacyPolicyModal } from '../components/PrivacyPolicyModal';
-import { getSupabaseBrowserClient } from '../services/supabaseClient';
+import { getAuthenticatedSupabaseClient, getSupabaseBrowserClient } from '../services/supabaseClient';
 import type { AuthUser, Language } from '../types/farm';
 
 async function fetchWithTimeout(
@@ -81,20 +81,72 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }, 180);
   };
 
+  type MandatoryFarmerProfilePayload = {
+    name: string;
+    email: string;
+    phone: string;
+    region: string;
+    district: string;
+    acreage: number;
+    primary_crop: string;
+    soil_type: string;
+    irrigation_type: string;
+  };
+
+  const saveFarmerProfileToSupabase = async (
+    accessToken: string,
+    farmerDetails: MandatoryFarmerProfilePayload,
+    fallbackUserId?: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const authedClient = await getAuthenticatedSupabaseClient(accessToken);
+    if (!authedClient) {
+      return { ok: false, error: 'Supabase client unavailable' };
+    }
+    const { data: userCheck } = await authedClient.auth.getUser(accessToken);
+    const authUid = userCheck.user?.id || fallbackUserId;
+    if (!authUid) {
+      return { ok: false, error: 'Authenticated auth.uid() unavailable' };
+    }
+    const row = {
+      user_id: authUid,
+      name: farmerDetails.name,
+      email: farmerDetails.email,
+      phone: farmerDetails.phone,
+      region: farmerDetails.region,
+      district: farmerDetails.district,
+      acreage: farmerDetails.acreage,
+      primary_crop: farmerDetails.primary_crop,
+      soil_type: farmerDetails.soil_type,
+      irrigation_type: farmerDetails.irrigation_type,
+    };
+
+    let { error } = await authedClient
+      .from('farmers')
+      .upsert(row, { onConflict: 'user_id' });
+
+    if (error && /no unique|exclusion constraint|42P10/i.test(error.message || '')) {
+      const { data: existing } = await authedClient
+        .from('farmers')
+        .select('user_id')
+        .eq('user_id', authUid)
+        .maybeSingle();
+      if (existing) {
+        ({ error } = await authedClient.from('farmers').update(row).eq('user_id', authUid));
+      } else {
+        ({ error } = await authedClient.from('farmers').insert(row));
+      }
+    }
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  };
+
   const bridgeSupabaseSession = async (
     accessToken: string,
-    profilePayload?: {
-      name: string;
-      email: string;
-      phone: string;
-      region: string;
-      district: string;
-      acreage: number;
-      primary_crop: string;
-      soil_type: string;
-      irrigation_type: string;
-    }
-  ): Promise<boolean> => {
+    profilePayload?: MandatoryFarmerProfilePayload
+  ): Promise<{ ok: boolean; farmerSaved?: boolean; farmerError?: string }> => {
     const res = await fetchWithTimeout(
       '/api/auth/supabase-session',
       {
@@ -107,10 +159,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
       },
       12000
     );
-    if (!res.ok) return false;
+    if (!res.ok) return { ok: false };
     const data = await res.json();
     onAuthSuccess(data.token, data.user);
-    return true;
+    return { ok: true, farmerSaved: data.farmerSaved, farmerError: data.farmerError };
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -143,8 +195,49 @@ export const LoginView: React.FC<LoginViewProps> = ({
               lang === 'sw' ? 'Muda wa kuingia umekwisha.' : 'Sign in timed out.'
             );
             if (!sbErr && sbData.session?.access_token) {
+              const meta = (sbData.user?.user_metadata ?? {}) as Record<string, unknown>;
+              const metaAcreage = Number(meta.acreage);
+              if (
+                typeof meta.name === 'string' &&
+                meta.name.trim() &&
+                typeof meta.primary_crop === 'string' &&
+                meta.primary_crop.trim()
+              ) {
+                const authedClient = await getAuthenticatedSupabaseClient(sbData.session.access_token);
+                const authUid = sbData.user?.id || sbData.session.user?.id;
+                if (authedClient && authUid) {
+                  const { data: existingFarmer } = await authedClient
+                    .from('farmers')
+                    .select('user_id')
+                    .eq('user_id', authUid)
+                    .maybeSingle();
+                  if (!existingFarmer) {
+                    await saveFarmerProfileToSupabase(
+                      sbData.session.access_token,
+                      {
+                        name: meta.name.trim(),
+                        email: (sbData.user?.email || cleanIdentifier).toLowerCase(),
+                        phone: (typeof meta.phone === 'string' && meta.phone.trim()) || '',
+                        region: (typeof meta.region === 'string' && meta.region.trim()) || 'Dodoma',
+                        district:
+                          (typeof meta.district === 'string' && meta.district.trim()) ||
+                          `${(typeof meta.region === 'string' && meta.region.trim()) || 'Dodoma'} Mjini`,
+                        acreage: Number.isFinite(metaAcreage) && metaAcreage > 0 ? metaAcreage : 2.5,
+                        primary_crop: meta.primary_crop.trim(),
+                        soil_type:
+                          (typeof meta.soil_type === 'string' && meta.soil_type.trim()) ||
+                          'Tifutifu ya Kichanga (Sandy Loam)',
+                        irrigation_type:
+                          (typeof meta.irrigation_type === 'string' && meta.irrigation_type.trim()) ||
+                          'Solar Drip Irrigation (ESP32)',
+                      },
+                      authUid
+                    );
+                  }
+                }
+              }
               const bridged = await bridgeSupabaseSession(sbData.session.access_token);
-              if (bridged) return;
+              if (bridged.ok) return;
             }
             if (sbErr) {
               supabaseAuthErrorMsg = sbErr.message || '';
@@ -304,49 +397,22 @@ export const LoginView: React.FC<LoginViewProps> = ({
             return;
           }
           if (sbData.session?.access_token) {
-            // Ensure active session so auth.uid() matches the newly signed-up user
-            if (sbData.session.refresh_token) {
-              await client.auth.setSession({
-                access_token: sbData.session.access_token,
-                refresh_token: sbData.session.refresh_token,
-              });
-            }
-            const { data: authUserData } = await client.auth.getUser(sbData.session.access_token);
-            const authUid = authUserData.user?.id || sbData.session.user?.id || sbData.user?.id;
-            let directFarmerError: string | null = null;
-            if (authUid) {
-              const { error: farmerUpsertErr } = await client
-                .from('farmers')
-                .upsert(
-                  {
-                    user_id: authUid,
-                    name: mandatoryFarmerDetails.name,
-                    email: mandatoryFarmerDetails.email,
-                    phone: mandatoryFarmerDetails.phone,
-                    region: mandatoryFarmerDetails.region,
-                    district: mandatoryFarmerDetails.district,
-                    acreage: mandatoryFarmerDetails.acreage,
-                    primary_crop: mandatoryFarmerDetails.primary_crop,
-                    soil_type: mandatoryFarmerDetails.soil_type,
-                    irrigation_type: mandatoryFarmerDetails.irrigation_type,
-                  },
-                  { onConflict: 'user_id' }
-                );
-              if (farmerUpsertErr) {
-                directFarmerError = farmerUpsertErr.message;
-              }
-            }
+            const directSave = await saveFarmerProfileToSupabase(
+              sbData.session.access_token,
+              mandatoryFarmerDetails,
+              sbData.session.user?.id || sbData.user?.id
+            );
 
             const bridged = await bridgeSupabaseSession(
               sbData.session.access_token,
               mandatoryFarmerDetails
             );
-            if (bridged) return;
-            if (directFarmerError) {
+            if (bridged.ok) return;
+            if (!directSave.ok) {
               setError(
                 lang === 'sw'
-                  ? `Akaunti imeundwa lakini kuhifadhi wasifu wa Supabase kulishindwa: ${directFarmerError}`
-                  : `Account created, but saving profile to Supabase farmers failed: ${directFarmerError}`
+                  ? `Akaunti imeundwa lakini kuhifadhi wasifu wa Supabase kulishindwa: ${directSave.error}`
+                  : `Account created, but saving profile to Supabase farmers failed: ${directSave.error}`
               );
               return;
             }

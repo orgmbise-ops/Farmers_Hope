@@ -630,22 +630,36 @@ export class SupabaseBridge {
     if (!client || !isUuid(userId)) {
       return { ok: false, error: "Supabase client or user_id missing" };
     }
+    const row = {
+      user_id: userId,
+      name: profile.name,
+      email: profile.email,
+      phone: profile.phone,
+      region: profile.region,
+      district: profile.district,
+      acreage: profile.acreage,
+      primary_crop: profile.primary_crop,
+      soil_type: profile.soil_type,
+      irrigation_type: profile.irrigation_type,
+    };
     try {
-      const { error } = await client.from("farmers").upsert(
-        {
-          user_id: userId,
-          name: profile.name,
-          email: profile.email,
-          phone: profile.phone,
-          region: profile.region,
-          district: profile.district,
-          acreage: profile.acreage,
-          primary_crop: profile.primary_crop,
-          soil_type: profile.soil_type,
-          irrigation_type: profile.irrigation_type,
-        },
-        { onConflict: "user_id" }
-      );
+      let { error } = await client
+        .from("farmers")
+        .upsert(row, { onConflict: "user_id" });
+
+      if (error && /no unique|exclusion constraint|42P10/i.test(error.message || "")) {
+        const { data: existing } = await client
+          .from("farmers")
+          .select("user_id")
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (existing) {
+          ({ error } = await client.from("farmers").update(row).eq("user_id", userId));
+        } else {
+          ({ error } = await client.from("farmers").insert(row));
+        }
+      }
+
       if (error) {
         this.markError("farmers", error);
         return { ok: false, error: error.message };

@@ -1917,8 +1917,13 @@ async function startServer() {
     }
     state.userProfiles[sbUser.id] = workspace.profile;
     saveState(state);
-    await supabaseBridge.mirrorProfile(workspace.profile, sbUser.id, cleanToken);
-    return res.json({ token: cleanToken, user: authed });
+    const mirrorRes = await supabaseBridge.mirrorProfile(workspace.profile, sbUser.id, cleanToken);
+    return res.json({
+      token: cleanToken,
+      user: authed,
+      farmerSaved: mirrorRes.ok,
+      ...(mirrorRes.error ? { farmerError: mirrorRes.error } : {}),
+    });
   });
 
   // --- Auth Routes ---

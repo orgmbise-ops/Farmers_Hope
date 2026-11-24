@@ -2,6 +2,8 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 let cachedClient: SupabaseClient | null = null;
 let cachedConfigured: boolean | null = null;
+let cachedUrl = '';
+let cachedAnonKey = '';
 let initPromise: Promise<SupabaseClient | null> | null = null;
 
 export interface SupabaseAuthConfig {
@@ -43,6 +45,8 @@ export async function getSupabaseBrowserClient(): Promise<{
       }
 
       if (url && anonKey) {
+        cachedUrl = url;
+        cachedAnonKey = anonKey;
         cachedClient = createClient(url, anonKey, {
           auth: {
             persistSession: false,
@@ -61,4 +65,24 @@ export async function getSupabaseBrowserClient(): Promise<{
 
   const client = await initPromise;
   return { client, configured: Boolean(client) };
+}
+
+export async function getAuthenticatedSupabaseClient(
+  accessToken: string
+): Promise<SupabaseClient | null> {
+  await getSupabaseBrowserClient();
+  const cleanToken = accessToken.trim();
+  if (!cachedUrl || !cachedAnonKey || !cleanToken) return null;
+  return createClient(cachedUrl, cachedAnonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+    global: {
+      headers: {
+        Authorization: `Bearer ${cleanToken}`,
+      },
+    },
+  });
 }
