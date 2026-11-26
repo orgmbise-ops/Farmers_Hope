@@ -1,12 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
   ArrowUpRight,
   Bot,
+  CalendarCheck2,
   Camera,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Circle,
+  Clock,
   CloudSun,
   Droplets,
   MapPin,
@@ -19,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { buildDailyFarmTasks, type DailyFarmTask } from '../utils/dailyFarmTasks';
 import type {
   AppTab,
   DeviceState,
@@ -65,6 +70,44 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [fieldFilter, setFieldFilter] = useState<FieldFilter>('all');
   const [refreshingNews, setRefreshingNews] = useState(false);
 
+  const todayKey = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const taskStorageKey = useMemo(
+    () => `shamba_daily_tasks_${todayKey}_${(profile.email || profile.name || 'farmer').toLowerCase()}`,
+    [todayKey, profile.email, profile.name]
+  );
+
+  const [completedTaskIds, setCompletedTaskIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(taskStorageKey);
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(taskStorageKey);
+      setCompletedTaskIds(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch {
+      setCompletedTaskIds([]);
+    }
+  }, [taskStorageKey]);
+
+  const toggleTaskCompleted = (taskId: string) => {
+    setCompletedTaskIds((prev) => {
+      const next = prev.includes(taskId)
+        ? prev.filter((id) => id !== taskId)
+        : [...prev, taskId];
+      try {
+        localStorage.setItem(taskStorageKey, JSON.stringify(next));
+      } catch {
+        // ignore quota errors
+      }
+      return next;
+    });
+  };
+
   const handleNewsRefresh = async () => {
     if (!onRefreshNews || refreshingNews) return;
     setRefreshingNews(true);
@@ -82,6 +125,42 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const airHumidity = latestTelemetry ? latestTelemetry.humidity : null;
   const lowMoisture = moisture !== null && moisture < 25;
   const abnormalPh = ph !== null && (ph < 5.5 || ph > 7.5);
+
+  const dailyTasks = useMemo(
+    () =>
+      buildDailyFarmTasks({
+        lang,
+        profile,
+        device,
+        latestTelemetry,
+        weather,
+      }),
+    [lang, profile, device, latestTelemetry, weather]
+  );
+
+  const completedCount = useMemo(
+    () => dailyTasks.filter((t) => completedTaskIds.includes(t.id)).length,
+    [dailyTasks, completedTaskIds]
+  );
+
+  const handleTaskAction = (task: DailyFarmTask) => {
+    if (!task.actionType) return;
+    if (task.actionType === 'start_pump' || task.actionType === 'stop_pump') {
+      onTogglePump();
+    } else if (task.actionType === 'monitor') {
+      onNavigate('monitor');
+    } else if (task.actionType === 'advisor') {
+      onNavigate('advisor', {
+        openDiagnose: task.id === 'task-fungal-scouting',
+        prompt:
+          task.id === 'task-fungal-scouting'
+            ? undefined
+            : lang === 'sw'
+              ? `Nisaidie hatua za vitendo leo: ${task.title} (${task.reason})`
+              : `Give me practical steps for today's farm task: ${task.title} (${task.reason})`,
+      });
+    }
+  };
 
   const fieldCards = useMemo(
     () => [
@@ -318,6 +397,156 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </section>
       )}
+
+      {/* Daily Farming Tasks based on Live Weather & ESP32 Soil Moisture */}
+      <section className="rounded-3xl border border-[#DCE4D7] bg-white p-5 shadow-xs sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E4EAE0] pb-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#EEF7E6] text-[#3C6A22]">
+              <CalendarCheck2 className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="font-display text-lg font-bold text-[#182414]">
+                {lang === 'sw' ? 'Majukumu ya Shamba Leo' : "Today's Farming Tasks"}
+              </h2>
+              <p className="mt-0.5 text-xs text-[#586852]">
+                {lang === 'sw'
+                  ? `Kulingana na hali ya hewa (${weather?.condition ?? 'Kawaida'}, ${weather?.current_temp ?? airTemp ?? '--'}°C) na unyevu wa kifaa (${moisture !== null ? `${moisture}%` : 'hakuna kipimo'})`
+                  : `Tailored from live weather (${weather?.condition ?? 'Current'}, ${weather?.current_temp ?? airTemp ?? '--'}°C) & device soil moisture (${moisture !== null ? `${moisture}%` : 'no reading yet'})`}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span className="rounded-lg bg-[#F5F7F3] px-3 py-1.5 font-mono-tabular text-xs font-bold text-[#24371B] border border-[#E4EAE0]">
+              {completedCount}/{dailyTasks.length}{' '}
+              {lang === 'sw' ? 'Tayari' : 'Done'}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                onNavigate('advisor', {
+                  prompt:
+                    lang === 'sw'
+                      ? `Nipangie ratiba ya kazi za shamba leo kwa zao la ${profile.primary_crop} kulingana na unyevu wa udongo ${moisture !== null ? `${moisture}%` : 'usiopimwa'}, hali ya hewa ${weather?.condition ?? 'ya leo'} (${weather?.current_temp ?? airTemp ?? '--'}°C), na upepo ${weather?.wind_speed ?? '--'} km/h.`
+                      : `Create a practical daily farming plan today for ${profile.primary_crop} given soil moisture ${moisture !== null ? `${moisture}%` : 'not yet measured'}, weather ${weather?.condition ?? 'today'} (${weather?.current_temp ?? airTemp ?? '--'}°C), and wind ${weather?.wind_speed ?? '--'} km/h.`,
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#24371B] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#324D26] min-h-[38px]"
+            >
+              <Bot className="h-3.5 w-3.5 text-[#A5E663]" />
+              <span>{lang === 'sw' ? 'Ushauri wa AI' : 'AI Plan'}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-4 space-y-3">
+          {dailyTasks.map((task) => {
+            const done = completedTaskIds.includes(task.id);
+            const priorityBadge =
+              task.priority === 'urgent'
+                ? {
+                    label: lang === 'sw' ? 'Kipaumbele' : 'Priority',
+                    classes: 'bg-[#FEE2E2] text-[#991B1B] border-[#FECACA]',
+                  }
+                : task.priority === 'recommended'
+                  ? {
+                      label: lang === 'sw' ? 'Inapendekezwa' : 'Recommended',
+                      classes: 'bg-[#FEF3C7] text-[#92400E] border-[#FDE68A]',
+                    }
+                  : {
+                      label: lang === 'sw' ? 'Kawaida' : 'Routine',
+                      classes: 'bg-[#EEF7E6] text-[#2F5519] border-[#CFE6BD]',
+                    };
+
+            return (
+              <div
+                key={task.id}
+                className={`flex flex-col gap-3 rounded-2xl border p-4 transition-colors sm:flex-row sm:items-start sm:justify-between ${
+                  done
+                    ? 'border-[#E4EAE0] bg-[#F8FAF6]/70 opacity-75'
+                    : 'border-[#DCE4D7] bg-[#FBFCFA] hover:border-[#82C841]'
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <button
+                    type="button"
+                    onClick={() => toggleTaskCompleted(task.id)}
+                    aria-label={
+                      done
+                        ? lang === 'sw'
+                          ? 'Ondoa alama ya kukamilika'
+                          : 'Mark task incomplete'
+                        : lang === 'sw'
+                          ? 'Weka alama ya kukamilika'
+                          : 'Mark task complete'
+                    }
+                    className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[#3C6A22] transition-transform active:scale-90"
+                  >
+                    {done ? (
+                      <CheckCircle2 className="h-5 w-5 text-[#5EA827]" />
+                    ) : (
+                      <Circle className="h-5 w-5 text-[#8FA087] hover:text-[#3C6A22]" />
+                    )}
+                  </button>
+
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3
+                        className={`font-display text-sm font-bold leading-snug ${
+                          done ? 'line-through text-[#6E7E68]' : 'text-[#182414]'
+                        }`}
+                      >
+                        {task.title}
+                      </h3>
+                      <span
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${priorityBadge.classes}`}
+                      >
+                        {priorityBadge.label}
+                      </span>
+                    </div>
+
+                    <p className="text-xs leading-relaxed text-[#4F5F49]">{task.description}</p>
+
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5 text-[11px] text-[#6B7B65]">
+                      <span className="inline-flex items-center gap-1 font-medium text-[#3C6A22]">
+                        <Clock className="h-3 w-3" />
+                        {task.timeWindow}
+                      </span>
+                      <span className="font-mono-tabular">{task.reason}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {task.actionLabel && task.actionType && (
+                  <div className="pl-9 sm:pl-0 sm:shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleTaskAction(task)}
+                      disabled={
+                        isPumpBusy &&
+                        (task.actionType === 'start_pump' || task.actionType === 'stop_pump')
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap min-h-[38px] ${
+                        task.actionType === 'start_pump'
+                          ? 'bg-[#82C841] text-[#13200D] hover:bg-[#72B634]'
+                          : task.actionType === 'stop_pump'
+                            ? 'bg-[#DC2626] text-white hover:bg-[#B91C1C]'
+                            : 'border border-[#D5DFCE] bg-white text-[#182414] hover:border-[#82C841]'
+                      }`}
+                    >
+                      {(task.actionType === 'start_pump' || task.actionType === 'stop_pump') && (
+                        <Power className="h-3.5 w-3.5" />
+                      )}
+                      <span>{task.actionLabel}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Screen 2 Light Botanical Section: "My Fields" Filter Strip + Photo-Top Cards */}
       <section className="space-y-4">

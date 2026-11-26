@@ -115,6 +115,245 @@
   transform-origin: center;
 }
 
+@keyframes daktariRestNod {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg) scale(1);
+  }
+  28% {
+    transform: translateY(-4px) rotate(-1deg) scale(1.012);
+  }
+  44% {
+    transform: translateY(4px) rotate(1.5deg) scale(0.992, 0.975);
+  }
+  56% {
+    transform: translateY(-1px) rotate(0deg) scale(1.005);
+  }
+  70% {
+    transform: translateY(3px) rotate(1deg) scale(0.995, 0.982);
+  }
+  84% {
+    transform: translateY(-2px) rotate(-0.5deg) scale(1.006);
+  }
+}
+
+@keyframes daktariListenNod {
+  0%, 100% {
+    transform: translateY(0px) rotate(-2deg) scale(1.03);
+  }
+  25% {
+    transform: translateY(3px) rotate(1deg) scale(1.025, 0.985);
+  }
+  50% {
+    transform: translateY(-3px) rotate(-2.5deg) scale(1.035);
+  }
+  75% {
+    transform: translateY(3.5px) rotate(1.5deg) scale(1.025, 0.982);
+  }
+}
+
+@keyframes daktariThinkNod {
+  0%, 100% {
+    transform: translateY(-1px) rotate(-2.5deg) scale(1.01);
+  }
+  25% {
+    transform: translateY(5px) rotate(2deg) scale(1, 0.97);
+  }
+  50% {
+    transform: translateY(-2px) rotate(-1.5deg) scale(1.015);
+  }
+  75% {
+    transform: translateY(5.5px) rotate(2.5deg) scale(0.998, 0.968);
+  }
+}
+
+@keyframes daktariSpeakBob {
+  0%, 100% {
+    transform: translateY(0px) rotate(-1.2deg) scale(1.02);
+  }
+  25% {
+    transform: translateY(-3.5px) rotate(1.4deg) scale(1.03);
+  }
+  50% {
+    transform: translateY(2px) rotate(-0.6deg) scale(1.015, 0.99);
+  }
+  75% {
+    transform: translateY(-2.5px) rotate(1.8deg) scale(1.028);
+  }
+}
+
+@keyframes daktariHandLeftRest {
+  0%, 100% {
+    transform: rotate(0deg) translateY(0px);
+  }
+  50% {
+    transform: rotate(-7deg) translateY(-2px);
+  }
+}
+
+@keyframes daktariHandLeftListen {
+  0%, 100% {
+    transform: rotate(-8deg) translateY(-2px);
+  }
+  50% {
+    transform: rotate(-2deg) translateY(1px);
+  }
+}
+
+@keyframes daktariHandLeftThink {
+  0%, 100% {
+    transform: rotate(6deg) translateY(2px);
+  }
+  50% {
+    transform: rotate(-4deg) translateY(-2px);
+  }
+}
+
+@keyframes daktariHandLeftSpeak {
+  0%, 100% {
+    transform: rotate(-14deg) translateY(-3px);
+  }
+  25% {
+    transform: rotate(7deg) translateY(2px);
+  }
+  50% {
+    transform: rotate(-9deg) translateY(-2px);
+  }
+  75% {
+    transform: rotate(10deg) translateY(1px);
+  }
+}
+
+@keyframes daktariHandRightRest {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(3deg);
+  }
+}
+
+@keyframes daktariHandRightThink {
+  0%, 100% {
+    transform: rotate(2deg) translateY(0px);
+  }
+  50% {
+    transform: rotate(-6deg) translateY(-2px);
+  }
+}
+
+@keyframes daktariHandRightSpeak {
+  0%, 100% {
+    transform: rotate(4deg) translateY(0px);
+  }
+  30% {
+    transform: rotate(-16deg) translateY(-4px);
+  }
+  60% {
+    transform: rotate(-4deg) translateY(-1px);
+  }
+  85% {
+    transform: rotate(-13deg) translateY(-3px);
+  }
+}
+
+@keyframes daktariBlink {
+  0%, 92%, 100% {
+    transform: scaleY(1);
+  }
+  96% {
+    transform: scaleY(0.08);
+  }
+}
+
+@keyframes daktariDroneHover {
+  0%, 100% {
+    transform: translateY(0px) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(-5px) rotate(2deg);
+  }
+}
+
+@keyframes daktariSparkle {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
+@keyframes daktariOrbitSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-daktari-rest-nod {
+  animation: daktariRestNod 3.4s ease-in-out infinite;
+}
+
+.animate-daktari-listen-nod {
+  animation: daktariListenNod 1.8s ease-in-out infinite;
+}
+
+.animate-daktari-think-nod {
+  animation: daktariThinkNod 1.3s ease-in-out infinite;
+}
+
+.animate-daktari-speak-bob {
+  animation: daktariSpeakBob 0.72s ease-in-out infinite;
+}
+
+.animate-daktari-hand-left-rest {
+  animation: daktariHandLeftRest 2.8s ease-in-out infinite;
+}
+
+.animate-daktari-hand-left-listen {
+  animation: daktariHandLeftListen 1.5s ease-in-out infinite;
+}
+
+.animate-daktari-hand-left-think {
+  animation: daktariHandLeftThink 1.3s ease-in-out infinite;
+}
+
+.animate-daktari-hand-left-speak {
+  animation: daktariHandLeftSpeak 0.95s ease-in-out infinite;
+}
+
+.animate-daktari-hand-right-rest {
+  animation: daktariHandRightRest 3.2s ease-in-out infinite;
+}
+
+.animate-daktari-hand-right-think {
+  animation: daktariHandRightThink 1.4s ease-in-out infinite;
+}
+
+.animate-daktari-hand-right-speak {
+  animation: daktariHandRightSpeak 1.05s ease-in-out infinite;
+}
+
+.animate-daktari-blink {
+  animation: daktariBlink 4.2s ease-in-out infinite;
+}
+
+.animate-daktari-drone {
+  animation: daktariDroneHover 3.1s ease-in-out infinite;
+}
+
+.animate-daktari-sparkle {
+  animation: daktariSparkle 2.4s ease-in-out infinite;
+}
+
+.animate-daktari-orbit {
+  animation: daktariOrbitSpin 2.2s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

@@ -22,6 +22,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { DaktariLeafAvatar, type DaktariAvatarMode } from '../components/DaktariLeafAvatar';
 import type {
   ChatMessage,
   GroundingSource,
@@ -165,6 +166,7 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
   const [voiceReply, setVoiceReply] = useState<string | null>(null);
   const [voiceSources, setVoiceSources] = useState<GroundingSource[] | undefined>(undefined);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [isReadingReply, setIsReadingReply] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const chatInputRef = useRef<HTMLInputElement | null>(null);
@@ -195,6 +197,18 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading]);
+
+  useEffect(() => {
+    if (!voiceReply || autoSpeak || isSpeaking) {
+      setIsReadingReply(false);
+      return;
+    }
+    setIsReadingReply(true);
+    const timer = window.setTimeout(() => {
+      setIsReadingReply(false);
+    }, 2600);
+    return () => window.clearTimeout(timer);
+  }, [voiceReply, autoSpeak, isSpeaking]);
 
   const stopSpeech = () => {
     if (ttsAbortRef.current) {
@@ -999,6 +1013,15 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
 
   const visibleIdeas = showAllIdeas ? popularIdeas : popularIdeas.slice(0, 2);
   const hasConversation = messages.length > 0;
+  const isStreamingVoiceReply = loading && Boolean(voiceReply);
+  const avatarMode: DaktariAvatarMode =
+    isSpeaking || isStreamingVoiceReply || isReadingReply
+      ? 'speaking'
+      : loading || isTranscribing || ttsLoading
+        ? 'generating'
+        : isListening
+          ? 'listening'
+          : 'resting';
 
   return (
     <div className="space-y-4">
@@ -1521,12 +1544,12 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
             </div>
           </div>
 
-          {/* Centerpiece Animated Organic Luminous Orb + Equalizer + Assistant Greeting */}
+          {/* Centerpiece Animated Daktari Leaf Character + Equalizer + Assistant Greeting */}
           <div className="flex flex-1 flex-col items-center justify-center px-6 py-4 text-center">
-            <button
-              type="button"
+            <DaktariLeafAvatar
+              mode={avatarMode}
               onClick={() => void handleToggleVoiceMic('voice')}
-              aria-label={
+              ariaLabel={
                 isListening
                   ? lang === 'sw'
                     ? 'Acha kusikiliza'
@@ -1535,61 +1558,10 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
                     ? 'Gusa kuongea na Daktari AI'
                     : 'Tap to speak with Daktari AI'
               }
-              className="group relative flex h-52 w-52 items-center justify-center focus:outline-none"
-            >
-              {/* Expanding Acoustic Ripple Rings */}
-              <span
-                className={`pointer-events-none absolute h-40 w-40 rounded-full border border-[#82C841]/55 ${
-                  isListening || isSpeaking ? 'animate-orb-ripple' : 'opacity-0'
-                }`}
-              />
-              <span
-                className={`pointer-events-none absolute h-40 w-40 rounded-full border border-[#A5E663]/45 ${
-                  isListening || isSpeaking ? 'animate-orb-ripple-delayed' : 'opacity-0'
-                }`}
-              />
-
-              {/* Soft Botanical Halo Glow */}
-              <span
-                className={`absolute inset-3 rounded-full bg-[#82C841]/38 blur-2xl transition-transform duration-500 ${
-                  isListening || isSpeaking ? 'scale-115 opacity-100' : 'scale-95 opacity-80 group-hover:scale-105'
-                }`}
-              />
-
-              {/* Outer Floating Organic Rim */}
-              <span
-                className={`relative h-36 w-36 overflow-hidden rounded-full shadow-[0_18px_45px_rgba(36,55,27,0.28)] transition-transform duration-300 animate-orb-float ${
-                  isListening
-                    ? 'scale-105 ring-4 ring-[#82C841]/70'
-                    : isSpeaking
-                      ? 'scale-[1.03] ring-4 ring-[#A5E663]/65'
-                      : 'group-hover:scale-[1.03]'
-                }`}
-                style={{
-                  background:
-                    'radial-gradient(circle at 32% 28%, #ECFCCB 0%, #A5E663 26%, #629E31 58%, #24371B 94%)',
-                }}
-              >
-                {/* Animated Rotating Light Refraction */}
-                <span
-                  className="pointer-events-none absolute -inset-2 rounded-full opacity-85 animate-orb-shimmer"
-                  style={{
-                    background:
-                      'conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,0.45) 0deg, rgba(217,249,157,0.08) 120deg, rgba(165,230,99,0.5) 220deg, rgba(255,255,255,0.45) 360deg)',
-                  }}
-                />
-                {/* Inner Crisp Gloss Crescent */}
-                <span className="pointer-events-none absolute left-5 top-4 h-12 w-16 -rotate-12 rounded-full bg-white/50 blur-md" />
-                {(loading || ttsLoading) && (
-                  <span className="absolute inset-0 flex items-center justify-center rounded-full bg-[#182414]/25">
-                    <Loader2 className="h-8 w-8 animate-spin text-white" />
-                  </span>
-                )}
-              </span>
-            </button>
+            />
 
             {/* Live Equalizer Wave Bars */}
-            {(isListening || isSpeaking || loading || ttsLoading) && (
+            {(isListening || isSpeaking || isStreamingVoiceReply || isReadingReply || loading || ttsLoading) && (
               <div className="mb-2 flex h-6 items-center justify-center gap-1.5" aria-hidden="true">
                 {[0, 140, 280, 120, 240].map((delayMs, idx) => (
                   <span
@@ -1607,18 +1579,22 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
             )}
 
             {/* Frosted Chip Label */}
-            <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-[#DCE4D7] bg-white/90 px-3.5 py-1.5 text-xs font-semibold text-[#24371B] shadow-xs">
+            <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-[#DCE4D7] bg-white/90 px-3.5 py-1.5 text-xs font-semibold text-[#24371B] shadow-xs whitespace-nowrap">
               <Sparkles className="h-3.5 w-3.5 text-[#5EA827]" />
               <span>
-                {isSpeaking
+                {avatarMode === 'speaking'
                   ? lang === 'sw'
                     ? 'Anaongea · Daktari AI'
                     : 'Speaking · Daktari AI'
-                  : isListening
+                  : avatarMode === 'generating'
                     ? lang === 'sw'
-                      ? 'Anasikiliza...'
-                      : 'Listening...'
-                    : 'Daktari wa Shamba'}
+                      ? 'Anachambua jibu...'
+                      : 'Generating response...'
+                    : avatarMode === 'listening'
+                      ? lang === 'sw'
+                        ? 'Anasikiliza...'
+                        : 'Listening...'
+                      : 'Daktari wa Shamba'}
               </span>
             </div>
 

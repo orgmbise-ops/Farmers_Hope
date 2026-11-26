@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, ChevronsRight, CloudCheck, Loader2, Lock, Mail, MapPin, Phone, ShieldCheck, Sprout, User } from 'lucide-react';
+import { ArrowRight, ChevronsRight, CloudCheck, Loader2, Lock, Mail, MapPin, Phone, ShieldCheck, Sprout, User, X } from 'lucide-react';
 import { PrivacyPolicyModal } from '../components/PrivacyPolicyModal';
 import { getAuthenticatedSupabaseClient, getSupabaseBrowserClient } from '../services/supabaseClient';
 import type { AuthUser, Language } from '../types/farm';
@@ -79,6 +79,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [supabaseReady, setSupabaseReady] = useState(false);
   const [bgFailed, setBgFailed] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
+  const [showAuthPanel, setShowAuthPanel] = useState(false);
   const authCardRef = useRef<HTMLDivElement | null>(null);
   const identifierInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -88,11 +89,22 @@ export const LoginView: React.FC<LoginViewProps> = ({
     });
   }, []);
 
+  useEffect(() => {
+    if (!showAuthPanel) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !showPrivacy && !loading) {
+        setShowAuthPanel(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showAuthPanel, showPrivacy, loading]);
+
   const handleGetStarted = () => {
-    authCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setShowAuthPanel(true);
     setTimeout(() => {
       identifierInputRef.current?.focus();
-    }, 180);
+    }, 150);
   };
 
   type MandatoryFarmerProfilePayload = {
@@ -574,44 +586,72 @@ export const LoginView: React.FC<LoginViewProps> = ({
   };
 
   return (
-    <div className="relative min-h-screen w-full overflow-x-hidden bg-[#182612] text-white">
-      {/* Main Login Background: full-width uncropped framing across phone, tablet, and PC */}
+    <div className="relative min-h-screen w-full overflow-x-hidden bg-[#132010] text-white flex flex-col justify-between">
+      {/* 1. Background Canvas: Full-screen photographic rural sunset farm & green tractor + top vignette + bottom dark gradient */}
       {!bgFailed && (
         <img
-          src="/assets/aistudio/Gemini_Generated_Image_gjvoddgjvoddgjvo_2d6229e9.jpg"
-          alt="DBTTC Shamba Smart Farmers Hope Agriculture Landscape"
+          src="/assets/login-sunset-tractor-bg.jpg"
+          alt="Rural farm at sunset with green tractor"
           referrerPolicy="no-referrer"
           onError={() => setBgFailed(true)}
-          className="fixed inset-x-0 top-0 h-auto max-h-screen w-full object-contain object-top opacity-95 [mask-image:linear-gradient(to_bottom,black_70%,transparent_100%)] pointer-events-none"
+          className="fixed inset-0 h-full w-full object-cover object-[66%_54%] sm:object-[62%_60%] lg:object-[center_68%] pointer-events-none"
         />
       )}
+      {/* Top vignette + soft left scrim for crisp hero typography + deep bottom botanical gradient */}
+      <div className="fixed inset-0 bg-gradient-to-b from-black/45 via-transparent to-transparent pointer-events-none" />
+      <div className="fixed inset-0 bg-gradient-to-r from-[#111C0E]/55 via-[#111C0E]/15 to-transparent pointer-events-none sm:from-[#111C0E]/45 sm:via-transparent" />
+      <div className="fixed inset-0 bg-gradient-to-t from-[#111C0E] via-[#162412]/80 via-30% to-transparent pointer-events-none" />
 
-      <div className="fixed inset-0 bg-gradient-to-t from-[#111C0D]/95 via-[#182612]/68 to-[#121D0E]/55 pointer-events-none" />
+      {/* Lower-Left Botanical Leaf "Side Flame" anchoring the hero & left flank */}
+      <svg
+        viewBox="0 0 420 340"
+        aria-hidden="true"
+        className="pointer-events-none fixed bottom-24 left-0 z-10 h-52 w-auto opacity-85 sm:bottom-20 sm:h-72 lg:h-80"
+      >
+        <path
+          d="M0 15 C95 55 180 145 270 340 L0 340 Z"
+          fill="#1D3318"
+          opacity="0.92"
+        />
+        <path
+          d="M0 65 C75 105 140 185 215 340 L0 340 Z"
+          fill="#152712"
+          opacity="0.95"
+        />
+        <g fill="#355528" opacity="0.9">
+          <path d="M22 285 C48 212 98 164 156 142 C134 198 84 252 22 285 Z" />
+          <path d="M52 242 C34 190 38 138 64 100 C86 140 84 194 52 242 Z" />
+          <path d="M88 206 C118 168 164 152 212 160 C176 190 134 208 88 206 Z" />
+          <path d="M70 268 C112 242 158 238 202 260 C162 278 112 282 70 268 Z" />
+        </g>
+      </svg>
 
-      <div className="relative z-10 mx-auto flex min-h-screen max-w-6xl flex-col justify-between px-5 py-6 sm:px-8">
-        {/* Top Brand + Language Bar */}
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+      {/* 2. Top Navigation + Natural-Flowing Gold & Dark-Green Wave Pattern */}
+      <header className="relative z-30 w-full shrink-0 pt-[env(safe-area-inset-top)]">
+        <div className="relative mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 pt-4 pb-10 sm:px-8 sm:pt-5 sm:pb-12">
+          {/* Dark-pill "Shamba Smart" Brand Capsule */}
+          <div className="flex items-center gap-2.5 sm:gap-3 rounded-full border border-white/25 bg-[#1B2A18]/75 px-2.5 py-1.5 pr-4 backdrop-blur-md shadow-lg">
             <img
               src="/assets/shamba-smart-logo.png"
               alt="Shamba Smart Farmers Hope"
               referrerPolicy="no-referrer"
-              className="h-12 w-12 rounded-full border border-white/25 object-cover shadow-md"
+              className="h-9 w-9 sm:h-10 sm:w-10 rounded-full border border-white/30 object-cover shadow-md"
             />
             <div>
-              <p className="font-display text-lg font-bold tracking-tight text-white">
+              <p className="font-display text-sm sm:text-base font-bold tracking-tight text-white leading-tight">
                 Shamba Smart
               </p>
-              <p className="text-xs text-white/80">Farmers Hope · DBTTC Dodoma</p>
+              <p className="text-[11px] sm:text-xs text-white/85">Farmers Hope · DBTTC Dodoma</p>
             </div>
           </div>
 
-          <div className="flex items-center rounded-full border border-white/20 bg-black/30 p-0.5 backdrop-blur-md">
+          {/* Dark-pill "SW / EN" Language Toggle */}
+          <div className="flex items-center rounded-full border border-white/25 bg-[#1B2A18]/75 p-0.5 backdrop-blur-md shadow-lg">
             <button
               type="button"
               onClick={() => onToggleLang('sw')}
-              className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-                lang === 'sw' ? 'bg-[#82C841] text-[#13200D]' : 'text-white/80 hover:text-white'
+              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                lang === 'sw' ? 'bg-[#82C841] text-[#13200D]' : 'text-white/90 hover:text-white'
               }`}
             >
               SW
@@ -619,8 +659,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <button
               type="button"
               onClick={() => onToggleLang('en')}
-              className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-                lang === 'en' ? 'bg-[#82C841] text-[#13200D]' : 'text-white/80 hover:text-white'
+              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                lang === 'en' ? 'bg-[#82C841] text-[#13200D]' : 'text-white/90 hover:text-white'
               }`}
             >
               EN
@@ -628,46 +668,157 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </div>
         </div>
 
-        {/* Center / Bottom Hero + Auth Split */}
-        <div className="my-6 grid grid-cols-1 items-end gap-8 md:grid-cols-12 md:items-center">
-          {/* Left Hero Column */}
-          <div className="space-y-5 md:col-span-6">
-            <div className="space-y-3 pt-20 sm:pt-14 md:pt-0">
-              <h1 className="font-display text-4xl font-extrabold uppercase leading-[1.06] tracking-tight text-white sm:text-5xl text-balance">
+        {/* Natural-flowing gold and dark-green wave ribbon right below the header bar */}
+        <svg
+          viewBox="0 0 1440 150"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          className="pointer-events-none absolute top-[54px] sm:top-[62px] left-0 z-10 block h-16 w-full sm:h-24"
+        >
+          <defs>
+            <linearGradient id="shambaGreenWaveTop" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#1B3618" stopOpacity="0.92" />
+              <stop offset="50%" stopColor="#2F5B29" stopOpacity="0.88" />
+              <stop offset="100%" stopColor="#23481F" stopOpacity="0.94" />
+            </linearGradient>
+            <linearGradient id="shambaGoldRibbon" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#A5822B" />
+              <stop offset="35%" stopColor="#F8E28A" />
+              <stop offset="70%" stopColor="#CEAA43" />
+              <stop offset="100%" stopColor="#F5DC79" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M0 10 C320 88 920 -16 1440 56 L1440 90 C940 18 330 114 0 40 Z"
+            fill="#3D6B31"
+            opacity="0.72"
+          />
+          <path
+            d="M0 24 C340 104 940 -6 1440 66 L1440 118 C950 26 345 132 0 58 Z"
+            fill="url(#shambaGreenWaveTop)"
+          />
+          <path
+            d="M0 52 C345 128 950 22 1440 110 L1440 128 C948 36 342 142 0 68 Z"
+            fill="url(#shambaGoldRibbon)"
+          />
+        </svg>
+      </header>
+
+      {/* Main Content Container */}
+      <div className="relative z-20 mx-auto flex w-full max-w-6xl flex-1 flex-col justify-between gap-6 px-4 pt-4 pb-6 sm:px-8 sm:pt-6 sm:pb-8">
+        {/* 3. Primary Branding Hero: Large Emblem on Left + White/Lime Headline & Golden Subtitles */}
+        <section className="my-auto flex flex-row items-center gap-3.5 sm:gap-7 lg:gap-9 py-2 sm:py-4 max-w-3xl">
+          <img
+            src="/assets/shamba-smart-logo.png"
+            alt="DBTTC Shamba Smart Farmers Hope Emblem"
+            referrerPolicy="no-referrer"
+            className="h-24 w-24 shrink-0 rounded-full object-contain drop-shadow-[0_12px_28px_rgba(0,0,0,0.55)] sm:h-36 sm:w-36 md:h-40 md:w-40"
+          />
+
+          <div className="min-w-0 space-y-2 sm:space-y-2.5">
+            <h2 className="font-display text-[19px] font-extrabold uppercase leading-[1.06] tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)] sm:text-3xl md:text-4xl">
+              BUILDING A
+              <br />
+              STRONGER FUTURE
+              <br />
+              IN <span className="italic text-[#82C841]">AGRICULTURE</span>
+            </h2>
+
+            <p className="font-display text-[11px] font-bold uppercase leading-snug tracking-wide text-[#F6DA75] drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)] sm:text-sm md:text-base">
+              SUSTAINABLE TODAY,
+              <br />
+              GREENER TOMORROW.
+            </p>
+
+            <p className="text-[9px] font-semibold uppercase tracking-wider text-white/90 drop-shadow-[0_2px_6px_rgba(0,0,0,0.8)] sm:text-xs">
+              DON BOSCO TECHNICAL TRAINING COLLEGE · DODOMA
+            </p>
+          </div>
+        </section>
+
+        {/* 4. Primary Content Box (Lower-Third Glassmorphic Card) + 5. Call-To-Action + 6. Footer */}
+        <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 lg:mx-0 lg:max-w-xl">
+          <div className="w-full rounded-[28px] border border-white/15 bg-[#1B2917]/78 p-5 shadow-[0_24px_60px_rgba(0,0,0,0.5)] backdrop-blur-xl sm:p-7">
+            <div className="space-y-2.5">
+              <h1 className="font-display text-2xl font-extrabold uppercase leading-[1.06] tracking-tight text-white sm:text-4xl text-balance">
                 {lang === 'sw' ? 'SHAMBA LAKO, KISASA ZAIDI.' : 'YOUR FARM, SMARTER.'}
               </h1>
-              <p className="max-w-lg text-sm leading-relaxed text-white/85 sm:text-base">
+              <p className="text-sm leading-relaxed text-white/85 sm:text-base">
                 {lang === 'sw'
                   ? 'Fuatilia afya ya mazao na unyevu wa ESP32, ongoza pampu ya umwagiliaji, wasiliana na Daktari wa Shamba, na uza mazao yako.'
                   : 'Monitor crop health, optimize irrigation resources, consult Farm Doctors, and connect directly to buyers to increase yield.'}
               </p>
             </div>
 
-            {/* Signature Lime-Green Pill CTA */}
-            <div className="space-y-3 pt-1">
+            {/* 5. Call-To-Action: Vibrant Full-Width Lime Button with (→) left and (») right */}
+            <div className="mt-5">
               <button
                 type="button"
                 onClick={handleGetStarted}
                 disabled={loading}
-                className="flex w-full max-w-sm items-center justify-between rounded-full bg-[#82C841] p-1.5 pr-5 text-sm font-bold text-[#13200D] shadow-lg transition-transform hover:bg-[#75BA36] active:scale-[0.99] min-h-[54px]"
+                className="flex w-full items-center justify-between gap-3 rounded-full bg-[#82C841] p-1.5 pr-6 text-sm sm:text-base font-bold text-[#13200D] shadow-lg transition-transform hover:bg-[#75BA36] active:scale-[0.99] min-h-[54px]"
               >
-                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#1C2C15] text-white">
-                  <ArrowRight className="h-4 w-4" />
+                <span className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full bg-[#24341C] text-white">
+                  <ArrowRight className="h-4 w-4 sm:h-5 sm:w-5" />
                 </span>
-                <span>
-                  {lang === 'sw' ? 'Anza Sasa · Ingia Shambani' : 'Get Started'}
+                <span className="text-center">
+                  {lang === 'sw' ? 'Anza Sasa · Ingia Shambani' : 'Get Started · Enter Farm'}
                 </span>
-                <ChevronsRight className="h-4 w-4 text-[#1C2C15]/70" />
+                <ChevronsRight className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-[#13200D]/75" />
               </button>
             </div>
           </div>
 
-          {/* Right Auth Card — Always shown consistently across all viewports */}
+        {/* Auth Option Modal Panel — Opens inside "Anza Sasa · Ingia Shambani" */}
+        {showAuthPanel && (
           <div
-            ref={authCardRef}
-            className="block rounded-3xl border border-white/18 bg-[#182613]/90 p-5 backdrop-blur-xl shadow-2xl sm:p-7 md:col-span-6"
+            role="dialog"
+            aria-modal="true"
+            aria-label={lang === 'sw' ? 'Ingia au Fungua Akaunti' : 'Sign In or Create Account'}
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !loading) {
+                setShowAuthPanel(false);
+              }
+            }}
+            className="fixed inset-0 z-40 flex items-center justify-center bg-[#0C1409]/72 p-4 backdrop-blur-sm overflow-y-auto"
           >
-            <div className="flex rounded-full border border-white/15 bg-black/25 p-1">
+            <div
+              ref={authCardRef}
+              className="relative my-auto w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-3xl border border-white/20 bg-[#182613]/95 p-5 shadow-2xl backdrop-blur-xl sm:p-7"
+            >
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/assets/shamba-smart-logo.png"
+                    alt="Shamba Smart"
+                    referrerPolicy="no-referrer"
+                    className="h-9 w-9 rounded-full border border-white/25 object-cover"
+                  />
+                  <div>
+                    <p className="font-display text-sm font-bold text-white">
+                      {lang === 'sw' ? 'Ingia Shambani' : 'Welcome to Shamba Smart'}
+                    </p>
+                    <p className="text-[11px] text-white/70">
+                      {lang === 'sw'
+                        ? 'Chagua kuingia, kufungua akaunti, au kuendelea kama mgeni'
+                        : 'Sign in, create your farmer account, or continue as guest'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!loading) setShowAuthPanel(false);
+                  }}
+                  disabled={loading}
+                  aria-label={lang === 'sw' ? 'Funga dirisha la kuingia' : 'Close sign in panel'}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white transition-colors hover:bg-white/20 disabled:opacity-50"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex rounded-full border border-white/15 bg-black/25 p-1">
               <button
                 type="button"
                 onClick={() => {
@@ -982,21 +1133,23 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 </button>
               </p>
             </div>
+            </div>
           </div>
-        </div>
+        )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/15 pt-4 text-xs text-white/75">
-          <span>
-            © 2026 Robinson R Mbise · {lang === 'sw' ? 'Mchapishaji & Mwanzilishi Mwenza, Farmers Hope' : 'Publisher & Co-Founder of Farmers Hope'} · DBTTC Dodoma
-          </span>
-          <button
-            type="button"
-            onClick={() => setShowPrivacy(true)}
-            className="inline-flex items-center gap-1.5 font-semibold text-[#A5E663] hover:text-white"
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            <span>{lang === 'sw' ? 'Sera ya Faragha' : 'Privacy Policy'}</span>
-          </button>
+          <div className="flex flex-col items-start gap-2.5 pt-1 text-xs sm:text-sm text-white/75">
+            <span className="leading-relaxed">
+              © 2026 Robinson R Mbise · {lang === 'sw' ? 'Mchapishaji & Mwanzilishi Mwenza, Farmers Hope' : 'Publisher & Co-Founder of Farmers Hope'} · DBTTC Dodoma
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowPrivacy(true)}
+              className="inline-flex items-center gap-1.5 font-semibold text-[#82C841] hover:text-white"
+            >
+              <ShieldCheck className="h-4 w-4" />
+              <span>{lang === 'sw' ? 'Sera ya Faragha' : 'Privacy Policy'}</span>
+            </button>
+          </div>
         </div>
       </div>
 
